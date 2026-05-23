@@ -1,0 +1,33 @@
+{
+    "source_url": "https://www.youtube.com/watch?v=SCBFXL_Sn44",
+    "output_dir": "clips",
+    "drive_sync_path": "/Users/nicol/Library/CloudStorage/GoogleDrive-nico@r8a.ai/My Drive/AppLovin Clips",
+    "typefully": {
+        "api_key_env": "TYPEFULLY_API_KEY",
+        "social_set_id_env": "TYPEFULLY_SOCIAL_SET_ID",
+        "review_tag": "needs-review"
+    },
+    "clips": [
+        {
+            "id": 1,
+            "title": "the_6B_buyback_that_made_60B",
+            "start_seconds": 2,
+            "end_seconds": 291,
+            "caption_markdown": "Adam Foroughi on how AppLovin's $6B buyback at the bottom turned into $60B in value:\n\nAppLovin went public in April 2021 at a $28B valuation. By 2022, the stock had crashed 92% — from $115 a share to $9 a share. The company was worth $3.8B at the floor.\n\n\"You're running a business, and the whole world is telling you your business is trash. Like, what do you do?\"\n\n[... rest of the caption from drafts/01_buyback_draft.md ...]"
+        },
+        {
+            "id": 12,
+            "title": "china_deal_that_almost_blew_up",
+            "start_seconds": 1812,
+            "end_seconds": 2271,
+            "caption_markdown": "Adam Foroughi on the billion-dollar Chinese deal that nearly destroyed AppLovin:\n\n[... full caption goes here ...]"
+        },
+        {
+            "id": 17,
+            "title": "running_140B_with_400_people",
+            "start_seconds": 3465,
+            "end_seconds": 3921,
+            "caption_markdown": "Adam Foroughi on running a $140B advertising company with only ~400 employees:\n\n[... full caption goes here ...]"
+        }
+    ]
+}
