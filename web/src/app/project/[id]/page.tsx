@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { devSimulateAnalyze, retryAnalyze } from "@/app/actions/projects";
+import { AutoTrigger } from "@/components/auto-trigger";
 import { ClipsPicker, type ClipRow } from "@/components/clips-picker";
 import { createClient } from "@/lib/supabase/server";
 
@@ -53,7 +54,11 @@ export default async function ProjectPage({
 
         <div className="mt-10">
           {project.status === "pending" || project.status === "analyzing" ? (
-            <ProcessingView projectId={project.id} status={project.status} />
+            <ProcessingView
+              projectId={project.id}
+              status={project.status}
+              modalJobId={project.modal_job_id ?? null}
+            />
           ) : project.status === "awaiting_selection" ? (
             <SelectionView projectId={project.id} />
           ) : project.status === "rendering" ? (
@@ -92,9 +97,11 @@ function StatusBadge({ status }: { status: string }) {
 function ProcessingView({
   projectId,
   status,
+  modalJobId,
 }: {
   projectId: string;
   status: string;
+  modalJobId: string | null;
 }) {
   return (
     <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8 text-center">
@@ -108,11 +115,15 @@ function ProcessingView({
         tab; we'll email when it's ready.
       </p>
 
+      {status === "pending" && !modalJobId ? (
+        <AutoTrigger projectId={projectId} />
+      ) : null}
+
       {status === "pending" ? (
         <form
           action={async () => {
             "use server";
-            await retryAnalyze(projectId);
+            await retryAnalyze(projectId, { force: true });
           }}
           className="mt-6 inline-block"
         >
@@ -123,8 +134,7 @@ function ProcessingView({
             Retry / kick the worker
           </button>
           <p className="mt-2 text-xs text-zinc-500">
-            First-time cold starts can take ~30s. If the page still shows
-            "pending" after a minute, click this.
+            If the page still shows "pending" after a minute, click this.
           </p>
         </form>
       ) : null}

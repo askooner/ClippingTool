@@ -2,7 +2,6 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { after } from "next/server";
 
 import { env } from "@/lib/env";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -78,71 +77,91 @@ export async function createProject(
     projectId = input.projectId;
   }
 
-  // Fire the Modal trigger AFTER the response is sent so the user
-  // isn't blocked on Modal cold-starts (can be 10-30s the first time).
-  // The project row already exists; the worker writes back via Supabase.
-  after(async () => {
-    await triggerAnalyze(projectId);
-  });
+  // Project row is created. The /project/[id] page renders an
+  // <AutoTrigger> client component that fires the Modal trigger on
+  // mount via the retryAnalyze server action. This is more reliable
+  // than `after()` in Next.js 16 dev mode and gives the user a clear
+  // visual on what's happening.
 
   revalidatePath("/dashboard");
   return { ok: true, projectId };
 }
 
 /**
- * Re-fire the Modal trigger for a project that's stuck in pending
- * (e.g. first request timed out during cold start). Safe to call
- * multiple times — Modal de-dupes via project_id and the worker is
- * idempotent (writing the same status twice is fine).
+ * Fire the Modal trigger for a project. Idempotent — if the project
+ * already has a modal_job_id, this is a no-op unless `force` is true.
+ *
+ * Called automatically on first render of /project/[id] (via the
+ * AutoTrigger client component) and manually via the "Retry / kick
+ * the worker" button.
  */
-export async function retryAnalyze(projectId: string): Promise<void> {
+export async function retryAnalyze(
+  projectId: string,
+  options: { force?: boolean } = {},
+): Promise<{ ok: boolean; error?: string }> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) throw new Error("Not authenticated.");
+  if (!user) return { ok: false, error: "Not authenticated." };
 
   const { data: project } = await supabase
     .from("projects")
-    .select("user_id, status")
+    .select("user_id, status, modal_job_id")
     .eq("id", projectId)
     .single();
   if (!project || project.user_id !== user.id) {
-    throw new Error("Not your project.");
+    return { ok: false, error: "Not your project." };
   }
 
-  await triggerAnalyze(projectId);
+  // Skip if a Modal job is already in flight, unless retry is forced.
+  if (project.modal_job_id && !options.force) {
+    return { ok: true };
+  }
+
+  const result = await triggerAnalyze(projectId);
+  if (result.callId) {
+    const admin = createAdminClient();
+    await admin
+      .from("projects")
+      .update({ modal_job_id: result.callId, updated_at: new Date().toISOString() })
+      .eq("id", projectId);
+  }
   revalidatePath(`/project/${projectId}`);
+  return { ok: result.ok, error: result.error };
 }
 
-async function triggerAnalyze(projectId: string): Promise<void> {
+async function triggerAnalyze(
+  projectId: string,
+): Promise<{ ok: boolean; callId?: string; error?: string }> {
   const url = env.modal.analyzeUrl;
   const token = env.modal.workerToken;
   if (!url || !token) {
-    console.warn(
-      `[triggerAnalyze] Skipping Modal call — MODAL_ANALYZE_URL or CLIP_ENGINE_WORKER_TOKEN not set. ` +
-        `Project ${projectId} stays in 'pending'; use the dev simulate button.`,
-    );
-    return;
+    const msg =
+      "MODAL_ANALYZE_URL or CLIP_ENGINE_WORKER_TOKEN not set in web/.env.local.";
+    console.warn(`[triggerAnalyze] ${msg}`);
+    return { ok: false, error: msg };
   }
   try {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_id: projectId, token }),
-      signal: AbortSignal.timeout(60_000), // 60s — first call may cold-start
+      signal: AbortSignal.timeout(60_000),
     });
     if (!res.ok) {
       const body = await res.text();
-      console.error(
-        `[triggerAnalyze] Modal returned ${res.status}: ${body.slice(0, 300)}`,
-      );
-      return;
+      const msg = `Modal returned ${res.status}: ${body.slice(0, 300)}`;
+      console.error(`[triggerAnalyze] ${msg}`);
+      return { ok: false, error: msg };
     }
-    const data = await res.json();
+    const data = (await res.json()) as { call_id?: string };
     console.log(`[triggerAnalyze] spawned Modal call ${data.call_id} for ${projectId}`);
+    return { ok: true, callId: data.call_id };
   } catch (e) {
-    console.error(`[triggerAnalyze] fetch failed:`, e);
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error(`[triggerAnalyze] fetch failed: ${msg}`);
+    return { ok: false, error: msg };
   }
 }
 
