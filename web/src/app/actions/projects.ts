@@ -1,0 +1,226 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+
+import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+
+export type CreateProjectInput =
+  | {
+      kind: "youtube_url";
+      url: string;
+      title?: string;
+    }
+  | {
+      kind: "upload";
+      projectId: string; // generated client-side, used in storage path
+      title?: string;
+      sourceExt: string; // e.g. 'mp4', 'mov', 'mp3'
+    };
+
+export type CreateProjectResult =
+  | { ok: true; projectId: string }
+  | { ok: false; error: string };
+
+export async function createProject(
+  input: CreateProjectInput,
+): Promise<CreateProjectResult> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  if (input.kind === "youtube_url") {
+    const url = input.url.trim();
+    if (!isLikelyUrl(url)) {
+      return { ok: false, error: "That doesn't look like a valid URL." };
+    }
+    const { data, error } = await supabase
+      .from("projects")
+      .insert({
+        user_id: user.id,
+        title: input.title || null,
+        source_kind: "youtube_url",
+        source_ref: url,
+        status: "pending",
+      })
+      .select("id")
+      .single();
+    if (error) return { ok: false, error: error.message };
+    revalidatePath("/dashboard");
+    return { ok: true, projectId: data.id };
+  }
+
+  // upload kind: the file is already uploaded client-side to
+  //   uploads/{user_id}/{projectId}/source.{ext}
+  // We just record the project row with that path.
+  const sourcePath = `${user.id}/${input.projectId}/source.${input.sourceExt}`;
+  const { error } = await supabase
+    .from("projects")
+    .insert({
+      id: input.projectId,
+      user_id: user.id,
+      title: input.title || null,
+      source_kind: "upload",
+      source_ref: sourcePath,
+      status: "pending",
+    });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/dashboard");
+  return { ok: true, projectId: input.projectId };
+}
+
+/**
+ * DEV-ONLY: simulate what the Modal `analyze_project` worker will do.
+ * Writes a handful of fake clip candidates and flips status to
+ * 'awaiting_selection' so we can build/test the picker UI without
+ * the real worker.
+ */
+export async function devSimulateAnalyze(projectId: string): Promise<void> {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("devSimulateAnalyze is disabled in production.");
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not authenticated.");
+
+  const { data: project, error: projErr } = await supabase
+    .from("projects")
+    .select("id, user_id, status")
+    .eq("id", projectId)
+    .single();
+  if (projErr || !project) throw new Error(projErr?.message ?? "Project not found.");
+  if (project.user_id !== user.id) throw new Error("Not your project.");
+
+  const admin = createAdminClient();
+
+  // Update status -> analyzing (briefly) then write clips
+  await admin
+    .from("projects")
+    .update({ status: "analyzing", updated_at: new Date().toISOString() })
+    .eq("id", projectId);
+
+  const fakeClips = makeFakeClips(projectId, user.id);
+
+  const { error: insertErr } = await admin.from("clips").insert(fakeClips);
+  if (insertErr) throw new Error(insertErr.message);
+
+  await admin
+    .from("projects")
+    .update({
+      status: "awaiting_selection",
+      duration_secs: 3600,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", projectId);
+
+  revalidatePath(`/project/${projectId}`);
+}
+
+function makeFakeClips(projectId: string, userId: string) {
+  const samples: Array<{
+    title: string;
+    speaker: string;
+    start: number;
+    end: number;
+    pull: string;
+    excerpt: string;
+  }> = [
+    {
+      title: "Why less is more is harder than it sounds",
+      speaker: "Rick Rubin",
+      start: 20,
+      end: 101,
+      pull: "When one person plays it and you can hear their fingers on the strings, it's got more personality.",
+      excerpt:
+        "Rick explains why stripping things back takes more work than piling them on, and why the singular essence is what creates personality.",
+    },
+    {
+      title: "The $6B buyback nobody saw coming",
+      speaker: "Adam Foroughi",
+      start: 312,
+      end: 580,
+      pull: "We had the cash, the stock was cheap, the math was obvious. So we did it.",
+      excerpt:
+        "Adam walks through the decision to authorise the largest buyback in the company's history and why timing the market wasn't the point.",
+    },
+    {
+      title: "Cutting 40% of the team in one quarter",
+      speaker: "Adam Foroughi",
+      start: 921,
+      end: 1180,
+      pull: "If you can do it with half the people, you have to do it with half the people. Anything else is theft.",
+      excerpt:
+        "Why a 40% reduction wasn't a crisis move — it was a clarity move. The framework Adam uses to decide who stays.",
+    },
+    {
+      title: "The China deal that changed everything",
+      speaker: "Adam Foroughi",
+      start: 1450,
+      end: 1900,
+      pull: "We weren't trying to win in China. We were trying to learn what winning looks like.",
+      excerpt:
+        "Adam on the partnership most people misread as an exit, and why the lessons mattered more than the revenue.",
+    },
+    {
+      title: "How to know you're hiring the wrong person",
+      speaker: "Rick Rubin",
+      start: 2200,
+      end: 2380,
+      pull: "If they're trying to impress you in the room, they'll try to impress everyone else for the rest of their time here.",
+      excerpt:
+        "Rick's framework for distinguishing performers from contributors in the first ten minutes of a conversation.",
+    },
+  ];
+
+  return samples.map((s, i) => ({
+    project_id: projectId,
+    user_id: userId,
+    candidate_index: i + 1,
+    title: s.title,
+    start_seconds: s.start,
+    end_seconds: s.end,
+    speaker_label: s.speaker,
+    transcript_excerpt: s.excerpt,
+    pull_quote: s.pull,
+    caption_x: `${s.pull}\n\nNew episode out now.`,
+    caption_instagram: `${s.pull}\n\n.\n.\n.\n#podcast #founders`,
+    caption_youtube: `${s.title} — full episode linked in description.`,
+    caption_linkedin: `${s.excerpt}\n\nFull conversation in the comments.`,
+    aspect_ratio: "9:16",
+  }));
+}
+
+export async function toggleClipSelected(
+  clipId: string,
+  selected: boolean,
+): Promise<void> {
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("clips")
+    .update({ selected })
+    .eq("id", clipId);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteProject(projectId: string): Promise<void> {
+  const supabase = await createClient();
+  const { error } = await supabase.from("projects").delete().eq("id", projectId);
+  if (error) throw new Error(error.message);
+  revalidatePath("/dashboard");
+  redirect("/dashboard");
+}
+
+function isLikelyUrl(s: string): boolean {
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
