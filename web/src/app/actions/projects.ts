@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { env } from "@/lib/env";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
@@ -11,12 +12,14 @@ export type CreateProjectInput =
       kind: "youtube_url";
       url: string;
       title?: string;
+      speakers?: string;
     }
   | {
       kind: "upload";
       projectId: string; // generated client-side, used in storage path
       title?: string;
       sourceExt: string; // e.g. 'mp4', 'mov', 'mp3'
+      speakers?: string;
     };
 
 export type CreateProjectResult =
@@ -32,6 +35,12 @@ export async function createProject(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Not authenticated." };
 
+  const speakersJsonb = input.speakers
+    ? { raw: input.speakers.trim() }
+    : null;
+
+  let projectId: string;
+
   if (input.kind === "youtube_url") {
     const url = input.url.trim();
     if (!isLikelyUrl(url)) {
@@ -44,32 +53,67 @@ export async function createProject(
         title: input.title || null,
         source_kind: "youtube_url",
         source_ref: url,
+        speakers: speakersJsonb,
         status: "pending",
       })
       .select("id")
       .single();
     if (error) return { ok: false, error: error.message };
-    revalidatePath("/dashboard");
-    return { ok: true, projectId: data.id };
-  }
-
-  // upload kind: the file is already uploaded client-side to
-  //   uploads/{user_id}/{projectId}/source.{ext}
-  // We just record the project row with that path.
-  const sourcePath = `${user.id}/${input.projectId}/source.${input.sourceExt}`;
-  const { error } = await supabase
-    .from("projects")
-    .insert({
+    projectId = data.id;
+  } else {
+    // upload kind: the file is already uploaded client-side to
+    //   uploads/{user_id}/{projectId}/source.{ext}
+    const sourcePath = `${user.id}/${input.projectId}/source.${input.sourceExt}`;
+    const { error } = await supabase.from("projects").insert({
       id: input.projectId,
       user_id: user.id,
       title: input.title || null,
       source_kind: "upload",
       source_ref: sourcePath,
+      speakers: speakersJsonb,
       status: "pending",
     });
-  if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: error.message };
+    projectId = input.projectId;
+  }
+
+  // Kick off the Modal worker. Best-effort — if it fails, the project
+  // is still created and the dev-only "Simulate analyze" button can be
+  // used as a fallback.
+  await triggerAnalyze(projectId);
+
   revalidatePath("/dashboard");
-  return { ok: true, projectId: input.projectId };
+  return { ok: true, projectId };
+}
+
+async function triggerAnalyze(projectId: string): Promise<void> {
+  const url = env.modal.analyzeUrl;
+  const token = env.modal.workerToken;
+  if (!url || !token) {
+    console.warn(
+      `[triggerAnalyze] Skipping Modal call — MODAL_ANALYZE_URL or CLIP_ENGINE_WORKER_TOKEN not set. ` +
+        `Project ${projectId} stays in 'pending'; use the dev simulate button.`,
+    );
+    return;
+  }
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: projectId, token }),
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      console.error(
+        `[triggerAnalyze] Modal returned ${res.status}: ${body.slice(0, 300)}`,
+      );
+      return;
+    }
+    const data = await res.json();
+    console.log(`[triggerAnalyze] spawned Modal call ${data.call_id} for ${projectId}`);
+  } catch (e) {
+    console.error(`[triggerAnalyze] fetch failed:`, e);
+  }
 }
 
 /**

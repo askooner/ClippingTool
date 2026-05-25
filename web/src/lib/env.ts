@@ -37,6 +37,9 @@ export const env = {
     get renderUrl() {
       return optional("MODAL_RENDER_URL");
     },
+    get workerToken() {
+      return optional("CLIP_ENGINE_WORKER_TOKEN");
+    },
   },
   resend: {
     get apiKey() {

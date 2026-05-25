@@ -16,6 +16,7 @@ export function NewProjectForm() {
   const [mode, setMode] = useState<Mode>("url");
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
+  const [speakers, setSpeakers] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,6 +33,7 @@ export function NewProjectForm() {
         kind: "youtube_url",
         url,
         title: title || undefined,
+        speakers: speakers || undefined,
       });
       if (!result.ok) {
         setError(result.error);
@@ -89,6 +91,7 @@ export function NewProjectForm() {
       projectId,
       title: title || undefined,
       sourceExt: ext,
+      speakers: speakers || undefined,
     });
     if (!result.ok) {
       setError(result.error);
@@ -118,6 +121,21 @@ export function NewProjectForm() {
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="e.g. AppLovin: Adam Foroughi × David Senra"
+          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder:text-zinc-500 focus:border-indigo-400 focus:outline-none"
+          disabled={busy}
+        />
+      </div>
+
+      <div>
+        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
+          Who's in the video?{" "}
+          <span className="text-zinc-500">(optional, but improves captions)</span>
+        </label>
+        <textarea
+          value={speakers}
+          onChange={(e) => setSpeakers(e.target.value)}
+          placeholder={"e.g. Adam Foroughi (Founder/CEO, AppLovin) and David Senra (host, Founders podcast)"}
+          rows={2}
           className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder:text-zinc-500 focus:border-indigo-400 focus:outline-none"
           disabled={busy}
         />
