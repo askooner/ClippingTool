@@ -29,8 +29,18 @@ from prompt import SYSTEM_PROMPT, user_message
 
 app = modal.App("clip-engine")
 
-# GPU-enabled image with ffmpeg + faster-whisper + everything we need.
-image = (
+# Lightweight image for the HTTPS dispatcher endpoint. Cold-starts in
+# a couple seconds because there's no CUDA runtime or ML deps. Calling
+# `.spawn()` on a function defined with a different image works fine —
+# Modal enqueues the call without needing the target's deps locally.
+lite_image = modal.Image.debian_slim(python_version="3.11").pip_install(
+    "fastapi[standard]>=0.115.0",
+)
+
+# GPU-enabled image for the heavy worker: ffmpeg + faster-whisper +
+# yt-dlp + Anthropic + Supabase. Larger and slower to cold-start, but
+# only the long-running analyze job pays that cost.
+heavy_image = (
     modal.Image.from_registry(
         "nvidia/cuda:12.4.0-runtime-ubuntu22.04",
         add_python="3.11",
@@ -42,10 +52,9 @@ image = (
         "anthropic>=0.39.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
-        "fastapi[standard]>=0.115.0",
     )
     .run_commands(
-        # Pre-download the Whisper model so cold starts don't pay for it
+        # Pre-download the Whisper model so each invocation doesn't pay for it
         "python -c 'from faster_whisper import WhisperModel; WhisperModel(\"medium.en\", device=\"cpu\")'"
     )
 )
@@ -57,7 +66,7 @@ secrets = [modal.Secret.from_name("clip-engine")]
 # HTTPS endpoint that the Next.js app POSTs to
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.function(image=image, secrets=secrets, timeout=60)
+@app.function(image=lite_image, secrets=secrets, timeout=60)
 @modal.fastapi_endpoint(method="POST")
 def start_analyze(payload: dict) -> dict:
     """Validate auth, then spawn the heavy worker. Returns immediately."""
@@ -82,7 +91,7 @@ def start_analyze(payload: dict) -> dict:
 # The heavy worker
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.function(image=image, secrets=secrets, timeout=60 * 60, gpu="T4")
+@app.function(image=heavy_image, secrets=secrets, timeout=60 * 60, gpu="T4")
 def analyze_project(project_id: str) -> dict:
     """End-to-end: pull source -> Whisper -> Claude -> write clips."""
     sb = _supabase()
@@ -300,7 +309,7 @@ def _insert_clips(sb, project_id: str, user_id: str, clips: list[dict]) -> None:
 # Render stub (next slice)
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.function(image=image, secrets=secrets, timeout=30 * 60)
+@app.function(image=heavy_image, secrets=secrets, timeout=30 * 60)
 def render_clip(clip_id: str) -> dict:
     # TODO next slice: cut + reframe + caption + upload
     return {"clip_id": clip_id, "status": "stub"}
