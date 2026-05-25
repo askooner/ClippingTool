@@ -4,12 +4,23 @@ import { redirect } from "next/navigation";
 import { NewProjectForm } from "@/components/new-project-form";
 import { createClient } from "@/lib/supabase/server";
 
-export default async function NewProjectPage() {
-  const supabase = await createClient();
+export default async function NewProjectPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ client_id?: string }>;
+}) {
+  const { client_id: initialClientId } = await searchParams;
+  const sb = await createClient();
   const {
     data: { user },
-  } = await supabase.auth.getUser();
+  } = await sb.auth.getUser();
   if (!user) redirect("/login");
+
+  const { data: clients } = await sb
+    .from("clients")
+    .select("id, name")
+    .eq("archived", false)
+    .order("name");
 
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
@@ -28,11 +39,14 @@ export default async function NewProjectPage() {
       <main className="mx-auto w-full max-w-xl flex-1 px-6 py-12">
         <h1 className="text-3xl font-semibold">New project</h1>
         <p className="mt-2 text-zinc-400">
-          Paste a video URL or upload a file. We'll find 15-25 clip candidates and
-          let you pick the ones you want to ship.
+          Pick a client, drop in a URL or upload a video. We'll find 15-25 clip
+          candidates and let you pick the ones to ship.
         </p>
         <div className="mt-10">
-          <NewProjectForm />
+          <NewProjectForm
+            clients={clients ?? []}
+            initialClientId={initialClientId}
+          />
         </div>
       </main>
     </div>

@@ -13,6 +13,7 @@ export type CreateProjectInput =
       url: string;
       title?: string;
       speakers?: string;
+      clientId: string;
     }
   | {
       kind: "upload";
@@ -20,6 +21,7 @@ export type CreateProjectInput =
       title?: string;
       sourceExt: string; // e.g. 'mp4', 'mov', 'mp3'
       speakers?: string;
+      clientId: string;
     };
 
 export type CreateProjectResult =
@@ -39,6 +41,10 @@ export async function createProject(
     ? { raw: input.speakers.trim() }
     : null;
 
+  if (!input.clientId) {
+    return { ok: false, error: "Pick a client first." };
+  }
+
   let projectId: string;
 
   if (input.kind === "youtube_url") {
@@ -50,6 +56,7 @@ export async function createProject(
       .from("projects")
       .insert({
         user_id: user.id,
+        client_id: input.clientId,
         title: input.title || null,
         source_kind: "youtube_url",
         source_ref: url,
@@ -61,12 +68,11 @@ export async function createProject(
     if (error) return { ok: false, error: error.message };
     projectId = data.id;
   } else {
-    // upload kind: the file is already uploaded client-side to
-    //   uploads/{user_id}/{projectId}/source.{ext}
     const sourcePath = `${user.id}/${input.projectId}/source.${input.sourceExt}`;
     const { error } = await supabase.from("projects").insert({
       id: input.projectId,
       user_id: user.id,
+      client_id: input.clientId,
       title: input.title || null,
       source_kind: "upload",
       source_ref: sourcePath,
@@ -77,13 +83,8 @@ export async function createProject(
     projectId = input.projectId;
   }
 
-  // Project row is created. The /project/[id] page renders an
-  // <AutoTrigger> client component that fires the Modal trigger on
-  // mount via the retryAnalyze server action. This is more reliable
-  // than `after()` in Next.js 16 dev mode and gives the user a clear
-  // visual on what's happening.
-
   revalidatePath("/dashboard");
+  revalidatePath(`/clients/${input.clientId}`);
   return { ok: true, projectId };
 }
 

@@ -49,4 +49,12 @@ export const env = {
       return optional("RESEND_FROM_EMAIL");
     },
   },
+  /**
+   * Internal agency tool — sign-up is gated behind this flag.
+   * Flip to "true" temporarily when adding a new operator account,
+   * then flip back. Default is closed.
+   */
+  get signupEnabled() {
+    return process.env.SIGNUP_ENABLED === "true";
+  },
 } as const;

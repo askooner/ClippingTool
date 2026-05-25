@@ -20,11 +20,14 @@ export default async function ProjectPage({
 
   const { data: project } = await supabase
     .from("projects")
-    .select("*")
+    .select(
+      "*, client:clients!projects_client_id_fkey(id, name)",
+    )
     .eq("id", id)
     .single();
 
   if (!project) notFound();
+  const client = Array.isArray(project.client) ? project.client[0] : project.client;
 
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
@@ -42,9 +45,21 @@ export default async function ProjectPage({
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-12">
         <div className="flex items-baseline justify-between">
-          <h1 className="text-2xl font-semibold">
-            {project.title || "Untitled project"}
-          </h1>
+          <div>
+            {client ? (
+              <Link
+                href={`/clients/${client.id}`}
+                className="text-sm text-indigo-400 hover:text-indigo-300"
+              >
+                {client.name}
+              </Link>
+            ) : (
+              <span className="text-sm text-zinc-500">no client</span>
+            )}
+            <h1 className="mt-1 text-2xl font-semibold">
+              {project.title || "Untitled project"}
+            </h1>
+          </div>
           <StatusBadge status={project.status} />
         </div>
         <p className="mt-1 text-sm text-zinc-500">
