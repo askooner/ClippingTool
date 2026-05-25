@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import { devSimulateAnalyze } from "@/app/actions/projects";
+import { devSimulateAnalyze, retryAnalyze } from "@/app/actions/projects";
 import { ClipsPicker, type ClipRow } from "@/components/clips-picker";
 import { createClient } from "@/lib/supabase/server";
 
@@ -108,6 +108,27 @@ function ProcessingView({
         tab; we'll email when it's ready.
       </p>
 
+      {status === "pending" ? (
+        <form
+          action={async () => {
+            "use server";
+            await retryAnalyze(projectId);
+          }}
+          className="mt-6 inline-block"
+        >
+          <button
+            type="submit"
+            className="rounded-md bg-indigo-500 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-400"
+          >
+            Retry / kick the worker
+          </button>
+          <p className="mt-2 text-xs text-zinc-500">
+            First-time cold starts can take ~30s. If the page still shows
+            "pending" after a minute, click this.
+          </p>
+        </form>
+      ) : null}
+
       {process.env.NODE_ENV !== "production" ? (
         <form
           action={async () => {
@@ -117,7 +138,7 @@ function ProcessingView({
           className="mt-8 inline-block rounded border border-amber-700 bg-amber-950/30 p-3"
         >
           <p className="mb-2 text-xs text-amber-300">
-            DEV ONLY · the real Modal worker isn't wired yet.
+            DEV ONLY · skip the worker and write fake clips
           </p>
           <button
             type="submit"

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 
 import { env } from "@/lib/env";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -77,13 +78,41 @@ export async function createProject(
     projectId = input.projectId;
   }
 
-  // Kick off the Modal worker. Best-effort — if it fails, the project
-  // is still created and the dev-only "Simulate analyze" button can be
-  // used as a fallback.
-  await triggerAnalyze(projectId);
+  // Fire the Modal trigger AFTER the response is sent so the user
+  // isn't blocked on Modal cold-starts (can be 10-30s the first time).
+  // The project row already exists; the worker writes back via Supabase.
+  after(async () => {
+    await triggerAnalyze(projectId);
+  });
 
   revalidatePath("/dashboard");
   return { ok: true, projectId };
+}
+
+/**
+ * Re-fire the Modal trigger for a project that's stuck in pending
+ * (e.g. first request timed out during cold start). Safe to call
+ * multiple times — Modal de-dupes via project_id and the worker is
+ * idempotent (writing the same status twice is fine).
+ */
+export async function retryAnalyze(projectId: string): Promise<void> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not authenticated.");
+
+  const { data: project } = await supabase
+    .from("projects")
+    .select("user_id, status")
+    .eq("id", projectId)
+    .single();
+  if (!project || project.user_id !== user.id) {
+    throw new Error("Not your project.");
+  }
+
+  await triggerAnalyze(projectId);
+  revalidatePath(`/project/${projectId}`);
 }
 
 async function triggerAnalyze(projectId: string): Promise<void> {
@@ -101,6 +130,7 @@ async function triggerAnalyze(projectId: string): Promise<void> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_id: projectId, token }),
+      signal: AbortSignal.timeout(60_000), // 60s — first call may cold-start
     });
     if (!res.ok) {
       const body = await res.text();
