@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { devSimulateAnalyze, retryAnalyze } from "@/app/actions/projects";
 import { AutoTrigger } from "@/components/auto-trigger";
+import { ClipLibrary, type LibraryClip } from "@/components/clip-library";
 import { ClipsPicker, type ClipRow } from "@/components/clips-picker";
 import { createClient } from "@/lib/supabase/server";
 
@@ -20,14 +21,11 @@ export default async function ProjectPage({
 
   const { data: project } = await supabase
     .from("projects")
-    .select(
-      "*, client:clients!projects_client_id_fkey(id, name)",
-    )
+    .select("*")
     .eq("id", id)
     .single();
 
   if (!project) notFound();
-  const client = Array.isArray(project.client) ? project.client[0] : project.client;
 
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
@@ -45,21 +43,9 @@ export default async function ProjectPage({
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-12">
         <div className="flex items-baseline justify-between">
-          <div>
-            {client ? (
-              <Link
-                href={`/clients/${client.id}`}
-                className="text-sm text-indigo-400 hover:text-indigo-300"
-              >
-                {client.name}
-              </Link>
-            ) : (
-              <span className="text-sm text-zinc-500">no client</span>
-            )}
-            <h1 className="mt-1 text-2xl font-semibold">
-              {project.title || "Untitled project"}
-            </h1>
-          </div>
+          <h1 className="text-2xl font-semibold">
+            {project.title || "Untitled project"}
+          </h1>
           <StatusBadge status={project.status} />
         </div>
         <p className="mt-1 text-sm text-zinc-500">
@@ -77,9 +63,9 @@ export default async function ProjectPage({
           ) : project.status === "awaiting_selection" ? (
             <SelectionView projectId={project.id} />
           ) : project.status === "rendering" ? (
-            <RenderingView />
+            <RenderingView projectId={project.id} />
           ) : project.status === "done" ? (
-            <DoneView />
+            <DoneView projectId={project.id} />
           ) : (
             <FailedView message={project.error_message} />
           )}
@@ -126,8 +112,7 @@ function ProcessingView({
           : "Transcribing + finding clips…"}
       </h2>
       <p className="mt-2 text-zinc-400">
-        This usually takes 5-15 minutes for a one-hour video. You can close this
-        tab; we'll email when it's ready.
+        Usually takes 5-15 minutes for a one-hour video.
       </p>
 
       {status === "pending" && !modalJobId ? (
@@ -149,7 +134,7 @@ function ProcessingView({
             Retry / kick the worker
           </button>
           <p className="mt-2 text-xs text-zinc-500">
-            If the page still shows "pending" after a minute, click this.
+            If the page still shows &ldquo;pending&rdquo; after a minute, click this.
           </p>
         </form>
       ) : null}
@@ -169,7 +154,7 @@ function ProcessingView({
             type="submit"
             className="rounded bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-500"
           >
-            Simulate analyze (write fake clips)
+            Simulate analyze
           </button>
         </form>
       ) : null}
@@ -199,27 +184,83 @@ async function SelectionView({ projectId }: { projectId: string }) {
     <div>
       <h2 className="text-xl font-semibold">{clips.length} clip candidates</h2>
       <p className="mt-1 text-sm text-zinc-400">
-        Tick the ones you want to ship. The render flow ships next.
+        Tick the ones you want to ship. Then hit render.
       </p>
       <div className="mt-6">
-        <ClipsPicker clips={clips as ClipRow[]} />
+        <ClipsPicker clips={clips as ClipRow[]} projectId={projectId} />
       </div>
     </div>
   );
 }
 
-function RenderingView() {
+async function RenderingView({ projectId }: { projectId: string }) {
+  const supabase = await createClient();
+  const { data: selected } = await supabase
+    .from("clips")
+    .select("id, render_status")
+    .eq("project_id", projectId)
+    .eq("selected", true);
+
+  const total = selected?.length ?? 0;
+  const done = selected?.filter((c) => c.render_status === "done").length ?? 0;
+  const failed =
+    selected?.filter((c) => c.render_status === "failed").length ?? 0;
+
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8 text-center text-zinc-300">
-      Rendering selected clips…
+    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8 text-center">
+      <h2 className="text-xl font-semibold">Rendering clips…</h2>
+      <p className="mt-2 text-zinc-400">
+        {done} of {total} finished
+        {failed > 0 ? ` · ${failed} failed` : ""}
+      </p>
+      <div className="mx-auto mt-6 h-2 w-64 overflow-hidden rounded-full bg-zinc-800">
+        <div
+          className="h-full bg-indigo-500 transition-all"
+          style={{ width: `${total > 0 ? (done / total) * 100 : 0}%` }}
+        />
+      </div>
+      <p className="mt-6 text-xs text-zinc-500">
+        Each clip takes about 1-2 minutes. This page auto-refreshes when done —
+        or you can refresh manually.
+      </p>
     </div>
   );
 }
 
-function DoneView() {
+async function DoneView({ projectId }: { projectId: string }) {
+  const supabase = await createClient();
+  const { data: clips } = await supabase
+    .from("clips")
+    .select(
+      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, aspect_ratio, render_status, caption_x",
+    )
+    .eq("project_id", projectId)
+    .eq("selected", true)
+    .order("candidate_index");
+
+  if (!clips || clips.length === 0) {
+    return (
+      <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8 text-center text-zinc-400">
+        No clips.
+      </div>
+    );
+  }
+
+  const ready = clips.filter((c) => c.render_status === "done").length;
+  const failed = clips.filter((c) => c.render_status === "failed").length;
+
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8 text-center text-zinc-300">
-      Library view ships in the next slice.
+    <div>
+      <h2 className="text-xl font-semibold">
+        {ready} clip{ready === 1 ? "" : "s"} ready to ship
+      </h2>
+      <p className="mt-1 text-sm text-zinc-400">
+        Download each MP4 and grab the caption text.
+        {failed > 0 ? ` (${failed} failed to render.)` : ""}
+      </p>
+      <div className="mt-6">
+        <ClipLibrary clips={clips as LibraryClip[]} />
+      </div>
     </div>
   );
 }

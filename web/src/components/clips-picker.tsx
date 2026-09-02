@@ -1,8 +1,9 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { toggleClipSelected } from "@/app/actions/projects";
+import { startRender, toggleClipSelected } from "@/app/actions/projects";
 
 export type ClipRow = {
   id: string;
@@ -20,10 +21,19 @@ export type ClipRow = {
   caption_linkedin: string | null;
 };
 
-export function ClipsPicker({ clips: initialClips }: { clips: ClipRow[] }) {
+export function ClipsPicker({
+  clips: initialClips,
+  projectId,
+}: {
+  clips: ClipRow[];
+  projectId: string;
+}) {
+  const router = useRouter();
   const [clips, setClips] = useState(initialClips);
   const [isPending, startTransition] = useTransition();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [rendering, setRendering] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const selectedCount = clips.filter((c) => c.selected).length;
 
@@ -44,6 +54,19 @@ export function ClipsPicker({ clips: initialClips }: { clips: ClipRow[] }) {
     });
   }
 
+  async function onRender() {
+    if (selectedCount === 0) return;
+    setError(null);
+    setRendering(true);
+    const result = await startRender(projectId);
+    if (!result.ok) {
+      setError(result.error ?? "Something went wrong.");
+      setRendering(false);
+      return;
+    }
+    router.refresh();
+  }
+
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between rounded-md border border-zinc-800 bg-zinc-950 px-4 py-3 text-sm">
@@ -55,7 +78,7 @@ export function ClipsPicker({ clips: initialClips }: { clips: ClipRow[] }) {
           <button
             type="button"
             onClick={selectAll}
-            disabled={isPending}
+            disabled={isPending || rendering}
             className="rounded border border-zinc-700 px-3 py-1 text-xs hover:border-zinc-500 disabled:opacity-50"
           >
             {clips.every((c) => c.selected) ? "Clear all" : "Select all"}
@@ -72,17 +95,26 @@ export function ClipsPicker({ clips: initialClips }: { clips: ClipRow[] }) {
             setExpanded((prev) => (prev === clip.id ? null : clip.id))
           }
           onToggleSelect={(next) => toggle(clip.id, next)}
+          disabled={rendering}
         />
       ))}
+
+      {error ? (
+        <p className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300">
+          {error}
+        </p>
+      ) : null}
 
       <div className="sticky bottom-4 mt-6 flex justify-end">
         <button
           type="button"
-          disabled={selectedCount === 0}
-          className="rounded-md bg-indigo-500 px-6 py-3 font-medium text-white shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
-          title="Render flow ships in the next slice"
+          onClick={onRender}
+          disabled={selectedCount === 0 || rendering}
+          className="rounded-md bg-indigo-500 px-6 py-3 font-medium text-white shadow-lg transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Continue with {selectedCount} selected →
+          {rendering
+            ? "Kicking off render…"
+            : `Render ${selectedCount} clip${selectedCount === 1 ? "" : "s"} →`}
         </button>
       </div>
     </div>
@@ -94,11 +126,13 @@ function ClipCard({
   expanded,
   onToggleExpand,
   onToggleSelect,
+  disabled,
 }: {
   clip: ClipRow;
   expanded: boolean;
   onToggleExpand: () => void;
   onToggleSelect: (next: boolean) => void;
+  disabled: boolean;
 }) {
   const duration = clip.end_seconds - clip.start_seconds;
   return (
@@ -112,7 +146,8 @@ function ClipCard({
           type="checkbox"
           checked={clip.selected}
           onChange={(e) => onToggleSelect(e.target.checked)}
-          className="mt-1 h-5 w-5 cursor-pointer accent-indigo-500"
+          disabled={disabled}
+          className="mt-1 h-5 w-5 cursor-pointer accent-indigo-500 disabled:opacity-50"
         />
         <div className="flex-1">
           <div className="flex items-center gap-2 text-sm text-zinc-400">
@@ -133,7 +168,7 @@ function ClipCard({
           </h3>
           {clip.pull_quote ? (
             <blockquote className="mt-3 border-l-2 border-indigo-500 pl-3 italic text-zinc-300">
-              "{clip.pull_quote}"
+              &ldquo;{clip.pull_quote}&rdquo;
             </blockquote>
           ) : null}
           {clip.transcript_excerpt ? (
@@ -142,43 +177,25 @@ function ClipCard({
             </p>
           ) : null}
 
-          <button
-            type="button"
-            onClick={onToggleExpand}
-            className="mt-3 text-xs text-zinc-500 hover:text-zinc-300"
-          >
-            {expanded ? "Hide captions" : "Show captions"}
-          </button>
+          {clip.caption_x ? (
+            <button
+              type="button"
+              onClick={onToggleExpand}
+              className="mt-3 text-xs text-zinc-500 hover:text-zinc-300"
+            >
+              {expanded ? "Hide caption" : "Show caption"}
+            </button>
+          ) : null}
 
-          {expanded ? (
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <CaptionPreview platform="X" text={clip.caption_x} />
-              <CaptionPreview platform="Instagram" text={clip.caption_instagram} />
-              <CaptionPreview platform="YouTube" text={clip.caption_youtube} />
-              <CaptionPreview platform="LinkedIn" text={clip.caption_linkedin} />
+          {expanded && clip.caption_x ? (
+            <div className="mt-3 rounded border border-zinc-800 bg-black p-3">
+              <p className="whitespace-pre-line text-sm text-zinc-300">
+                {clip.caption_x}
+              </p>
             </div>
           ) : null}
         </div>
       </div>
-    </div>
-  );
-}
-
-function CaptionPreview({
-  platform,
-  text,
-}: {
-  platform: string;
-  text: string | null;
-}) {
-  return (
-    <div className="rounded border border-zinc-800 bg-black p-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-        {platform}
-      </div>
-      <p className="mt-1 whitespace-pre-line text-sm text-zinc-300">
-        {text || <span className="text-zinc-600">—</span>}
-      </p>
     </div>
   );
 }

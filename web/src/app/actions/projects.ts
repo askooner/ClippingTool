@@ -13,15 +13,13 @@ export type CreateProjectInput =
       url: string;
       title?: string;
       speakers?: string;
-      clientId: string;
     }
   | {
       kind: "upload";
-      projectId: string; // generated client-side, used in storage path
+      projectId: string;
       title?: string;
-      sourceExt: string; // e.g. 'mp4', 'mov', 'mp3'
+      sourceExt: string;
       speakers?: string;
-      clientId: string;
     };
 
 export type CreateProjectResult =
@@ -41,10 +39,6 @@ export async function createProject(
     ? { raw: input.speakers.trim() }
     : null;
 
-  if (!input.clientId) {
-    return { ok: false, error: "Pick a client first." };
-  }
-
   let projectId: string;
 
   if (input.kind === "youtube_url") {
@@ -56,7 +50,6 @@ export async function createProject(
       .from("projects")
       .insert({
         user_id: user.id,
-        client_id: input.clientId,
         title: input.title || null,
         source_kind: "youtube_url",
         source_ref: url,
@@ -72,7 +65,6 @@ export async function createProject(
     const { error } = await supabase.from("projects").insert({
       id: input.projectId,
       user_id: user.id,
-      client_id: input.clientId,
       title: input.title || null,
       source_kind: "upload",
       source_ref: sourcePath,
@@ -84,17 +76,13 @@ export async function createProject(
   }
 
   revalidatePath("/dashboard");
-  revalidatePath(`/clients/${input.clientId}`);
   return { ok: true, projectId };
 }
 
 /**
- * Fire the Modal trigger for a project. Idempotent — if the project
- * already has a modal_job_id, this is a no-op unless `force` is true.
- *
- * Called automatically on first render of /project/[id] (via the
- * AutoTrigger client component) and manually via the "Retry / kick
- * the worker" button.
+ * Fire the Modal analyze trigger for a project. Idempotent — if the
+ * project already has a modal_job_id, this is a no-op unless `force`
+ * is true.
  */
 export async function retryAnalyze(
   projectId: string,
@@ -111,183 +99,80 @@ export async function retryAnalyze(
     .select("user_id, status, modal_job_id")
     .eq("id", projectId)
     .single();
-  if (!project || project.user_id !== user.id) {
-    return { ok: false, error: "Not your project." };
-  }
+  if (!project) return { ok: false, error: "Project not found." };
 
-  // Skip if a Modal job is already in flight, unless retry is forced.
   if (project.modal_job_id && !options.force) {
     return { ok: true };
   }
 
-  const result = await triggerAnalyze(projectId);
+  const result = await callModal(
+    env.modal.analyzeUrl,
+    { project_id: projectId },
+    "analyze",
+  );
   if (result.callId) {
     const admin = createAdminClient();
     await admin
       .from("projects")
-      .update({ modal_job_id: result.callId, updated_at: new Date().toISOString() })
+      .update({
+        modal_job_id: result.callId,
+        updated_at: new Date().toISOString(),
+      })
       .eq("id", projectId);
   }
   revalidatePath(`/project/${projectId}`);
   return { ok: result.ok, error: result.error };
 }
 
-async function triggerAnalyze(
-  projectId: string,
-): Promise<{ ok: boolean; callId?: string; error?: string }> {
-  const url = env.modal.analyzeUrl;
-  const token = env.modal.workerToken;
-  if (!url || !token) {
-    const msg =
-      "MODAL_ANALYZE_URL or CLIP_ENGINE_WORKER_TOKEN not set in web/.env.local.";
-    console.warn(`[triggerAnalyze] ${msg}`);
-    return { ok: false, error: msg };
-  }
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_id: projectId, token }),
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!res.ok) {
-      const body = await res.text();
-      const msg = `Modal returned ${res.status}: ${body.slice(0, 300)}`;
-      console.error(`[triggerAnalyze] ${msg}`);
-      return { ok: false, error: msg };
-    }
-    const data = (await res.json()) as { call_id?: string };
-    console.log(`[triggerAnalyze] spawned Modal call ${data.call_id} for ${projectId}`);
-    return { ok: true, callId: data.call_id };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error(`[triggerAnalyze] fetch failed: ${msg}`);
-    return { ok: false, error: msg };
-  }
-}
-
 /**
- * DEV-ONLY: simulate what the Modal `analyze_project` worker will do.
- * Writes a handful of fake clip candidates and flips status to
- * 'awaiting_selection' so we can build/test the picker UI without
- * the real worker.
+ * Kick off render for all selected clips in a project.
+ * Sets project.status='rendering' and spawns render_clip on Modal for
+ * each selected clip.
  */
-export async function devSimulateAnalyze(projectId: string): Promise<void> {
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("devSimulateAnalyze is disabled in production.");
-  }
-
+export async function startRender(
+  projectId: string,
+): Promise<{ ok: boolean; count?: number; error?: string }> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) throw new Error("Not authenticated.");
+  if (!user) return { ok: false, error: "Not authenticated." };
 
-  const { data: project, error: projErr } = await supabase
-    .from("projects")
-    .select("id, user_id, status")
-    .eq("id", projectId)
-    .single();
-  if (projErr || !project) throw new Error(projErr?.message ?? "Project not found.");
-  if (project.user_id !== user.id) throw new Error("Not your project.");
+  const { data: selected } = await supabase
+    .from("clips")
+    .select("id")
+    .eq("project_id", projectId)
+    .eq("selected", true);
+
+  if (!selected || selected.length === 0) {
+    return { ok: false, error: "No clips selected." };
+  }
 
   const admin = createAdminClient();
 
-  // Update status -> analyzing (briefly) then write clips
   await admin
     .from("projects")
-    .update({ status: "analyzing", updated_at: new Date().toISOString() })
+    .update({ status: "rendering", updated_at: new Date().toISOString() })
     .eq("id", projectId);
-
-  const fakeClips = makeFakeClips(projectId, user.id);
-
-  const { error: insertErr } = await admin.from("clips").insert(fakeClips);
-  if (insertErr) throw new Error(insertErr.message);
 
   await admin
-    .from("projects")
-    .update({
-      status: "awaiting_selection",
-      duration_secs: 3600,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", projectId);
+    .from("clips")
+    .update({ render_status: "pending" })
+    .eq("project_id", projectId)
+    .eq("selected", true);
+
+  const result = await callModal(
+    env.modal.renderUrl,
+    { project_id: projectId },
+    "render",
+  );
+
+  if (!result.ok) {
+    return { ok: false, error: result.error };
+  }
 
   revalidatePath(`/project/${projectId}`);
-}
-
-function makeFakeClips(projectId: string, userId: string) {
-  const samples: Array<{
-    title: string;
-    speaker: string;
-    start: number;
-    end: number;
-    pull: string;
-    excerpt: string;
-  }> = [
-    {
-      title: "Why less is more is harder than it sounds",
-      speaker: "Rick Rubin",
-      start: 20,
-      end: 101,
-      pull: "When one person plays it and you can hear their fingers on the strings, it's got more personality.",
-      excerpt:
-        "Rick explains why stripping things back takes more work than piling them on, and why the singular essence is what creates personality.",
-    },
-    {
-      title: "The $6B buyback nobody saw coming",
-      speaker: "Adam Foroughi",
-      start: 312,
-      end: 580,
-      pull: "We had the cash, the stock was cheap, the math was obvious. So we did it.",
-      excerpt:
-        "Adam walks through the decision to authorise the largest buyback in the company's history and why timing the market wasn't the point.",
-    },
-    {
-      title: "Cutting 40% of the team in one quarter",
-      speaker: "Adam Foroughi",
-      start: 921,
-      end: 1180,
-      pull: "If you can do it with half the people, you have to do it with half the people. Anything else is theft.",
-      excerpt:
-        "Why a 40% reduction wasn't a crisis move — it was a clarity move. The framework Adam uses to decide who stays.",
-    },
-    {
-      title: "The China deal that changed everything",
-      speaker: "Adam Foroughi",
-      start: 1450,
-      end: 1900,
-      pull: "We weren't trying to win in China. We were trying to learn what winning looks like.",
-      excerpt:
-        "Adam on the partnership most people misread as an exit, and why the lessons mattered more than the revenue.",
-    },
-    {
-      title: "How to know you're hiring the wrong person",
-      speaker: "Rick Rubin",
-      start: 2200,
-      end: 2380,
-      pull: "If they're trying to impress you in the room, they'll try to impress everyone else for the rest of their time here.",
-      excerpt:
-        "Rick's framework for distinguishing performers from contributors in the first ten minutes of a conversation.",
-    },
-  ];
-
-  return samples.map((s, i) => ({
-    project_id: projectId,
-    user_id: userId,
-    candidate_index: i + 1,
-    title: s.title,
-    start_seconds: s.start,
-    end_seconds: s.end,
-    speaker_label: s.speaker,
-    transcript_excerpt: s.excerpt,
-    pull_quote: s.pull,
-    caption_x: `${s.pull}\n\nNew episode out now.`,
-    caption_instagram: `${s.pull}\n\n.\n.\n.\n#podcast #founders`,
-    caption_youtube: `${s.title} — full episode linked in description.`,
-    caption_linkedin: `${s.excerpt}\n\nFull conversation in the comments.`,
-    aspect_ratio: "9:16",
-  }));
+  return { ok: true, count: selected.length };
 }
 
 export async function toggleClipSelected(
@@ -310,6 +195,109 @@ export async function deleteProject(projectId: string): Promise<void> {
   redirect("/dashboard");
 }
 
+/**
+ * Mint a signed download URL for a rendered clip.
+ * Expires in 1h. Returns null on error / missing path.
+ */
+export async function getClipDownloadUrl(clipId: string): Promise<string | null> {
+  const supabase = await createClient();
+  const { data: clip } = await supabase
+    .from("clips")
+    .select("clip_storage_path")
+    .eq("id", clipId)
+    .single();
+  if (!clip?.clip_storage_path) return null;
+
+  const { data } = await supabase.storage
+    .from("clips")
+    .createSignedUrl(clip.clip_storage_path, 60 * 60);
+  return data?.signedUrl ?? null;
+}
+
+/**
+ * DEV-ONLY: fake analyze — writes 5 hardcoded candidates so the picker
+ * UI can be tested without running the Modal worker.
+ */
+export async function devSimulateAnalyze(projectId: string): Promise<void> {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("devSimulateAnalyze is disabled in production.");
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not authenticated.");
+
+  const { data: project, error: projErr } = await supabase
+    .from("projects")
+    .select("id, user_id, status")
+    .eq("id", projectId)
+    .single();
+  if (projErr || !project) throw new Error(projErr?.message ?? "Project not found.");
+
+  const admin = createAdminClient();
+
+  await admin
+    .from("projects")
+    .update({ status: "analyzing", updated_at: new Date().toISOString() })
+    .eq("id", projectId);
+
+  const fakeClips = makeFakeClips(projectId, project.user_id);
+
+  const { error: insertErr } = await admin.from("clips").insert(fakeClips);
+  if (insertErr) throw new Error(insertErr.message);
+
+  await admin
+    .from("projects")
+    .update({
+      status: "awaiting_selection",
+      duration_secs: 3600,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", projectId);
+
+  revalidatePath(`/project/${projectId}`);
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// helpers
+// ─────────────────────────────────────────────────────────────────────
+
+async function callModal(
+  url: string | undefined,
+  payload: Record<string, unknown>,
+  label: string,
+): Promise<{ ok: boolean; callId?: string; error?: string }> {
+  const token = env.modal.workerToken;
+  if (!url || !token) {
+    const msg = `Modal ${label} URL or worker token not configured.`;
+    console.warn(`[callModal:${label}] ${msg}`);
+    return { ok: false, error: msg };
+  }
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, token }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      const msg = `Modal ${label} returned ${res.status}: ${body.slice(0, 300)}`;
+      console.error(`[callModal:${label}] ${msg}`);
+      return { ok: false, error: msg };
+    }
+    const data = (await res.json()) as { call_id?: string };
+    console.log(`[callModal:${label}] spawned ${data.call_id}`);
+    return { ok: true, callId: data.call_id };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error(`[callModal:${label}] fetch failed: ${msg}`);
+    return { ok: false, error: msg };
+  }
+}
+
 function isLikelyUrl(s: string): boolean {
   try {
     const u = new URL(s);
@@ -317,4 +305,67 @@ function isLikelyUrl(s: string): boolean {
   } catch {
     return false;
   }
+}
+
+function makeFakeClips(projectId: string, userId: string) {
+  const samples = [
+    {
+      title: "Why less is more requires more work",
+      speaker: "Rick Rubin",
+      start: 20,
+      end: 101,
+      pull: "When one person plays it and you can hear their fingers on the strings, it's got more personality.",
+      excerpt:
+        "Rick explains why stripping things back takes more work than piling them on.",
+    },
+    {
+      title: "The $6B buyback nobody saw coming",
+      speaker: "Adam Foroughi",
+      start: 312,
+      end: 580,
+      pull: "We had the cash, the stock was cheap, the math was obvious. So we did it.",
+      excerpt:
+        "Adam walks through the decision to authorise the largest buyback in the company's history.",
+    },
+    {
+      title: "Cutting 40% of the team in one quarter",
+      speaker: "Adam Foroughi",
+      start: 921,
+      end: 1180,
+      pull: "If you can do it with half the people, you have to do it with half the people.",
+      excerpt: "Why a 40% reduction wasn't a crisis move — it was a clarity move.",
+    },
+    {
+      title: "The China deal that changed everything",
+      speaker: "Adam Foroughi",
+      start: 1450,
+      end: 1900,
+      pull: "We weren't trying to win in China. We were trying to learn what winning looks like.",
+      excerpt:
+        "Adam on the partnership most people misread as an exit.",
+    },
+    {
+      title: "How to know you're hiring the wrong person",
+      speaker: "Rick Rubin",
+      start: 2200,
+      end: 2380,
+      pull: "If they're trying to impress you in the room, they'll try to impress everyone else for the rest of their time here.",
+      excerpt:
+        "Rick's framework for distinguishing performers from contributors.",
+    },
+  ];
+
+  return samples.map((s, i) => ({
+    project_id: projectId,
+    user_id: userId,
+    candidate_index: i + 1,
+    title: s.title,
+    start_seconds: s.start,
+    end_seconds: s.end,
+    speaker_label: s.speaker,
+    transcript_excerpt: s.excerpt,
+    pull_quote: s.pull,
+    caption_x: `${s.pull}\n\nNew episode out now.`,
+    aspect_ratio: "9:16",
+  }));
 }

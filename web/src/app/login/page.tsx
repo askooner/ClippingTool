@@ -13,9 +13,12 @@ export default function LoginPage() {
         >
           ← Clip Engine
         </Link>
-        <h1 className="text-2xl font-semibold">Operator log in</h1>
+        <h1 className="text-2xl font-semibold">Log in</h1>
         <p className="mt-1 text-sm text-zinc-400">
-          Internal tool. Access by invitation only.
+          New here?{" "}
+          <Link href="/signup" className="text-indigo-400 hover:text-indigo-300">
+            Create an account
+          </Link>
         </p>
         <div className="mt-8">
           <AuthForm action={login} submitLabel="Log in" />

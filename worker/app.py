@@ -1,16 +1,8 @@
 """Clip Engine — Modal worker.
 
-Two main functions exposed:
-
-* `start_analyze` (HTTPS endpoint) — POSTed by the Next.js app on
-  project create. Validates a bearer token, then spawns the heavy
-  `analyze_project` function and returns immediately.
-
-* `analyze_project` (background job) — downloads source, transcribes
-  with faster-whisper on GPU, calls Claude with the Phase 1 prompt to
-  find clip candidates, and writes them to Supabase.
-
-Render is stubbed for now (next slice).
+Two heavy jobs (analyze + render_clip) each fronted by a lightweight
+HTTPS dispatcher (start_analyze, start_render) that the Next.js app
+POSTs to.
 """
 
 from __future__ import annotations
@@ -29,23 +21,19 @@ from prompt import SYSTEM_PROMPT, user_message
 
 app = modal.App("clip-engine")
 
-# Lightweight image for the HTTPS dispatcher endpoint. Cold-starts in
-# a couple seconds because there's no CUDA runtime or ML deps. Calling
-# `.spawn()` on a function defined with a different image works fine —
-# Modal enqueues the call without needing the target's deps locally.
+# Lightweight image for HTTPS dispatchers (~3s cold start).
 lite_image = modal.Image.debian_slim(python_version="3.11").pip_install(
     "fastapi[standard]>=0.115.0",
+    "supabase>=2.8.0",
 )
 
-# GPU-enabled image for the heavy worker: ffmpeg + faster-whisper +
-# yt-dlp + Anthropic + Supabase. Larger and slower to cold-start, but
-# only the long-running analyze job pays that cost.
+# GPU image for the heavy work — ffmpeg + faster-whisper + Claude.
 heavy_image = (
     modal.Image.from_registry(
         "nvidia/cuda:12.4.0-runtime-ubuntu22.04",
         add_python="3.11",
     )
-    .apt_install("ffmpeg", "wget")
+    .apt_install("ffmpeg", "wget", "fonts-dejavu-core", "fonts-dejavu-extra")
     .pip_install(
         "faster-whisper>=1.0.3",
         "yt-dlp>=2024.10.7",
@@ -54,7 +42,6 @@ heavy_image = (
         "pydantic>=2.9.0",
     )
     .run_commands(
-        # Pre-download the Whisper model so each invocation doesn't pay for it
         "python -c 'from faster_whisper import WhisperModel; WhisperModel(\"medium.en\", device=\"cpu\")'"
     )
 )
@@ -62,23 +49,17 @@ heavy_image = (
 secrets = [modal.Secret.from_name("clip-engine")]
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# HTTPS endpoint that the Next.js app POSTs to
-# ─────────────────────────────────────────────────────────────────────────────
+# ═════════════════════════════════════════════════════════════════════
+# HTTPS DISPATCHERS
+# ═════════════════════════════════════════════════════════════════════
 
 @app.function(image=lite_image, secrets=secrets, timeout=60)
 @modal.fastapi_endpoint(method="POST")
 def start_analyze(payload: dict) -> dict:
-    """Validate auth, then spawn the heavy worker. Returns immediately."""
+    """Kick off analyze_project. Returns immediately with call_id."""
     from fastapi import HTTPException
 
-    expected = os.environ.get("CLIP_ENGINE_WORKER_TOKEN")
-    if not expected:
-        raise HTTPException(500, "Worker not configured: missing CLIP_ENGINE_WORKER_TOKEN")
-    token = payload.get("token")
-    if token != expected:
-        raise HTTPException(401, "Invalid worker token")
-
+    _check_token(payload)
     project_id = payload.get("project_id")
     if not project_id or not isinstance(project_id, str):
         raise HTTPException(400, "project_id required")
@@ -87,35 +68,78 @@ def start_analyze(payload: dict) -> dict:
     return {"call_id": call.object_id, "project_id": project_id}
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# The heavy worker
-# ─────────────────────────────────────────────────────────────────────────────
+@app.function(image=lite_image, secrets=secrets, timeout=60)
+@modal.fastapi_endpoint(method="POST")
+def start_render(payload: dict) -> dict:
+    """Spawn render_clip for every selected+pending clip in a project."""
+    from fastapi import HTTPException
+
+    _check_token(payload)
+    project_id = payload.get("project_id")
+    if not project_id or not isinstance(project_id, str):
+        raise HTTPException(400, "project_id required")
+
+    sb = _supabase()
+    res = (
+        sb.table("clips")
+        .select("id")
+        .eq("project_id", project_id)
+        .eq("selected", True)
+        .in_("render_status", ["pending", "failed"])
+        .execute()
+    )
+    clips = res.data or []
+    if not clips:
+        return {"project_id": project_id, "spawned": 0}
+
+    call_ids = []
+    for row in clips:
+        call = render_clip.spawn(row["id"])
+        call_ids.append(call.object_id)
+    return {
+        "project_id": project_id,
+        "spawned": len(call_ids),
+        "call_id": call_ids[0] if call_ids else None,
+    }
+
+
+def _check_token(payload: dict) -> None:
+    from fastapi import HTTPException
+
+    expected = os.environ.get("CLIP_ENGINE_WORKER_TOKEN")
+    if not expected:
+        raise HTTPException(500, "Worker misconfigured: no token.")
+    if payload.get("token") != expected:
+        raise HTTPException(401, "Invalid worker token")
+
+
+# ═════════════════════════════════════════════════════════════════════
+# ANALYZE: transcribe → Claude → write clip candidates
+# ═════════════════════════════════════════════════════════════════════
 
 @app.function(image=heavy_image, secrets=secrets, timeout=60 * 60, gpu="T4")
 def analyze_project(project_id: str) -> dict:
-    """End-to-end: pull source -> Whisper -> Claude -> write clips."""
     sb = _supabase()
-
     project = _fetch_project(sb, project_id)
     user_id = project["user_id"]
-    print(f"[{project_id}] starting analyze for user={user_id}")
-    _set_status(sb, project_id, "analyzing")
+    print(f"[{project_id}] analyze start · user={user_id}")
+    _set_project_status(sb, project_id, "analyzing")
 
     try:
         with tempfile.TemporaryDirectory() as tmp:
             tmpdir = Path(tmp)
-            source_path = _pull_source(sb, project, tmpdir)
-            print(f"[{project_id}] source ready: {source_path} ({source_path.stat().st_size // 1024 // 1024} MB)")
+            source_path = _pull_source_into_storage(sb, project, tmpdir)
+            print(f"[{project_id}] source ready: {source_path.stat().st_size // 1024 // 1024} MB")
 
             duration_secs = _probe_duration(source_path)
             print(f"[{project_id}] duration: {duration_secs:.1f}s")
 
-            transcript = _transcribe(source_path)
+            transcript = _transcribe_full(source_path, tmpdir)
             print(f"[{project_id}] transcript: {len(transcript)} chars")
 
             speakers_note = _format_speakers(project.get("speakers"))
             clips = _call_claude(transcript, speakers_note)
-            print(f"[{project_id}] Claude returned {len(clips)} clip candidates")
+            print(f"[{project_id}] Claude returned {len(clips)} candidates")
 
             _insert_clips(sb, project_id, user_id, clips)
             sb.table("projects").update({
@@ -123,20 +147,95 @@ def analyze_project(project_id: str) -> dict:
                 "duration_secs": int(duration_secs),
                 "updated_at": "now()",
             }).eq("id", project_id).execute()
-            print(f"[{project_id}] done")
+            print(f"[{project_id}] analyze done")
             return {"project_id": project_id, "clips_count": len(clips)}
 
     except Exception as e:
         import traceback
         err = f"{type(e).__name__}: {e}"
-        print(f"[{project_id}] FAILED: {err}\n{traceback.format_exc()}")
-        _set_status(sb, project_id, "failed", error_message=err)
+        print(f"[{project_id}] analyze FAILED: {err}\n{traceback.format_exc()}")
+        _set_project_status(sb, project_id, "failed", error_message=err)
         return {"project_id": project_id, "error": err}
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Helpers
-# ─────────────────────────────────────────────────────────────────────────────
+# ═════════════════════════════════════════════════════════════════════
+# RENDER: cut → reframe → burn captions → upload
+# ═════════════════════════════════════════════════════════════════════
+
+@app.function(image=heavy_image, secrets=secrets, timeout=30 * 60, gpu="T4")
+def render_clip(clip_id: str) -> dict:
+    sb = _supabase()
+    clip = _fetch_clip(sb, clip_id)
+    project = _fetch_project(sb, clip["project_id"])
+    print(f"[{clip_id}] render start · project={project['id']}")
+
+    _set_clip_status(sb, clip_id, "rendering")
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            source = _pull_source_from_storage(sb, project, tmpdir)
+
+            aspect = clip.get("aspect_ratio") or "9:16"
+            start_s = float(clip["start_seconds"])
+            end_s = float(clip["end_seconds"])
+
+            # 1. Cut the range out of the source
+            cut = tmpdir / "cut.mp4"
+            _ffmpeg_cut(source, start_s, end_s, cut)
+            print(f"[{clip_id}] cut done")
+
+            # 2. Reframe to target aspect ratio
+            reframed = tmpdir / "reframed.mp4"
+            _ffmpeg_reframe(cut, reframed, aspect)
+            print(f"[{clip_id}] reframed to {aspect}")
+
+            # 3. Transcribe the clip audio for word-level caption timings
+            words = _transcribe_words(reframed, tmpdir)
+            print(f"[{clip_id}] {len(words)} words for captions")
+
+            # 4. Build ASS subtitles
+            ass_path = tmpdir / "captions.ass"
+            _build_ass(words, ass_path, aspect)
+
+            # 5. Burn captions onto video
+            final = tmpdir / "final.mp4"
+            _ffmpeg_burn_captions(reframed, ass_path, final)
+            print(f"[{clip_id}] captions burned")
+
+            # 6. Upload to clips bucket
+            storage_path = f"{project['user_id']}/{project['id']}/{clip_id}.mp4"
+            with open(final, "rb") as f:
+                sb.storage.from_("clips").upload(
+                    storage_path,
+                    f.read(),
+                    file_options={"content-type": "video/mp4", "upsert": "true"},
+                )
+            print(f"[{clip_id}] uploaded to {storage_path}")
+
+            # 7. Update clip row
+            sb.table("clips").update({
+                "render_status": "done",
+                "clip_storage_path": storage_path,
+                "clip_expires_at": None,  # keep forever for now
+            }).eq("id", clip_id).execute()
+
+            _maybe_finalize_project(sb, project["id"])
+            print(f"[{clip_id}] render done")
+            return {"clip_id": clip_id, "status": "done"}
+
+    except Exception as e:
+        import traceback
+        err = f"{type(e).__name__}: {e}"
+        print(f"[{clip_id}] render FAILED: {err}\n{traceback.format_exc()}")
+        sb.table("clips").update({"render_status": "failed"}).eq("id", clip_id).execute()
+        _maybe_finalize_project(sb, project["id"])
+        return {"clip_id": clip_id, "error": err}
+
+
+# ═════════════════════════════════════════════════════════════════════
+# HELPERS
+# ═════════════════════════════════════════════════════════════════════
 
 def _supabase():
     from supabase import create_client
@@ -153,24 +252,102 @@ def _fetch_project(sb, project_id: str) -> dict:
     return res.data
 
 
-def _set_status(sb, project_id: str, status: str, error_message: str | None = None):
+def _fetch_clip(sb, clip_id: str) -> dict:
+    res = sb.table("clips").select("*").eq("id", clip_id).single().execute()
+    if not res.data:
+        raise RuntimeError(f"Clip {clip_id} not found")
+    return res.data
+
+
+def _set_project_status(sb, project_id: str, status: str, error_message: str | None = None):
     payload: dict[str, Any] = {"status": status, "updated_at": "now()"}
     if error_message:
         payload["error_message"] = error_message[:2000]
     sb.table("projects").update(payload).eq("id", project_id).execute()
 
 
-def _pull_source(sb, project: dict, tmpdir: Path) -> Path:
-    """Get the source video onto local disk. Returns the file path."""
+def _set_clip_status(sb, clip_id: str, render_status: str):
+    sb.table("clips").update({"render_status": render_status}).eq("id", clip_id).execute()
+
+
+def _maybe_finalize_project(sb, project_id: str) -> None:
+    """Flip project.status='done' when every selected clip has resolved."""
+    res = (
+        sb.table("clips")
+        .select("render_status")
+        .eq("project_id", project_id)
+        .eq("selected", True)
+        .execute()
+    )
+    rows = res.data or []
+    if not rows:
+        return
+    if any(r["render_status"] in ("pending", "rendering") for r in rows):
+        return
+    sb.table("projects").update(
+        {"status": "done", "updated_at": "now()"}
+    ).eq("id", project_id).execute()
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Source handling: pull once during analyze, cache in `uploads/` for
+# reuse by render_clip.
+# ─────────────────────────────────────────────────────────────────────
+
+def _pull_source_into_storage(sb, project: dict, tmpdir: Path) -> Path:
+    """During analyze: get the source onto local disk AND ensure the
+    file is in the `uploads/` bucket so render_clip can reuse it."""
     kind = project["source_kind"]
     ref = project["source_ref"]
+
+    if kind == "upload":
+        return _download_from_uploads(sb, ref, tmpdir)
 
     if kind == "youtube_url":
         out = tmpdir / "source.mp4"
         subprocess.run(
             [
                 "yt-dlp",
-                "-f", "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+                "-f",
+                "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+                "--merge-output-format", "mp4",
+                "-o", str(out),
+                ref,
+            ],
+            check=True,
+        )
+        # Stash the downloaded file in `uploads/` so render_clip has it.
+        storage_path = f"{project['user_id']}/{project['id']}/source.mp4"
+        with open(out, "rb") as f:
+            sb.storage.from_("uploads").upload(
+                storage_path,
+                f.read(),
+                file_options={"content-type": "video/mp4", "upsert": "true"},
+            )
+        # Rewrite source_ref so future workers know where to find it.
+        sb.table("projects").update({"source_ref": storage_path}).eq(
+            "id", project["id"]
+        ).execute()
+        return out
+
+    raise RuntimeError(f"Unknown source_kind: {kind}")
+
+
+def _pull_source_from_storage(sb, project: dict, tmpdir: Path) -> Path:
+    """During render: source is guaranteed to be in `uploads/` bucket
+    (analyze already put it there for URL projects)."""
+    ref = project["source_ref"]
+
+    # For YouTube URL projects that never went through the updated
+    # analyze step (source_ref still starts with http), fall back to
+    # yt-dlp.
+    if ref.startswith("http"):
+        out = tmpdir / "source.mp4"
+        subprocess.run(
+            [
+                "yt-dlp",
+                "-f",
+                "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
                 "--merge-output-format", "mp4",
                 "-o", str(out),
                 ref,
@@ -179,36 +356,44 @@ def _pull_source(sb, project: dict, tmpdir: Path) -> Path:
         )
         return out
 
-    if kind == "upload":
-        # source_ref is the storage path: {user_id}/{project_id}/source.{ext}
-        ext = ref.rsplit(".", 1)[-1]
-        out = tmpdir / f"source.{ext}"
-        data = sb.storage.from_("uploads").download(ref)
-        out.write_bytes(data)
-        return out
+    return _download_from_uploads(sb, ref, tmpdir)
 
-    raise RuntimeError(f"Unknown source_kind: {kind}")
+
+def _download_from_uploads(sb, ref: str, tmpdir: Path) -> Path:
+    ext = ref.rsplit(".", 1)[-1] if "." in ref else "mp4"
+    out = tmpdir / f"source.{ext}"
+    data = sb.storage.from_("uploads").download(ref)
+    out.write_bytes(data)
+    return out
 
 
 def _probe_duration(path: Path) -> float:
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+        [
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+        ],
         capture_output=True, text=True, check=True,
     )
     return float(result.stdout.strip())
 
 
-def _transcribe(source: Path) -> str:
-    """Run faster-whisper on GPU. Returns a `[M:SS - M:SS] text` formatted transcript."""
+# ─────────────────────────────────────────────────────────────────────
+# Whisper
+# ─────────────────────────────────────────────────────────────────────
+
+def _transcribe_full(source: Path, tmpdir: Path) -> str:
+    """Whole-video transcript formatted as `[M:SS - M:SS] text` blocks
+    for Claude to reason over."""
     from faster_whisper import WhisperModel
 
-    # Extract mono 16k WAV — faster-whisper prefers this.
-    wav = source.with_suffix(".16k.wav")
+    wav = tmpdir / "full.wav"
     subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error",
-         "-i", str(source), "-ar", "16000", "-ac", "1",
-         "-c:a", "pcm_s16le", str(wav), "-y"],
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-i", str(source), "-ar", "16000", "-ac", "1",
+            "-c:a", "pcm_s16le", str(wav), "-y",
+        ],
         check=True,
     )
 
@@ -230,14 +415,49 @@ def _transcribe(source: Path) -> str:
     return "\n".join(lines)
 
 
+def _transcribe_words(video_path: Path, tmpdir: Path) -> list[dict]:
+    """Extract audio + faster-whisper with word timestamps for captions."""
+    from faster_whisper import WhisperModel
+
+    wav = tmpdir / "clip.wav"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-i", str(video_path), "-ar", "16000", "-ac", "1",
+            "-c:a", "pcm_s16le", str(wav), "-y",
+        ],
+        check=True,
+    )
+
+    model = WhisperModel("medium.en", device="cuda", compute_type="float16")
+    segments, _info = model.transcribe(
+        str(wav),
+        beam_size=5,
+        word_timestamps=True,
+        vad_filter=True,
+    )
+
+    words: list[dict] = []
+    for seg in segments:
+        for w in (seg.words or []):
+            text = w.word.strip()
+            if not text:
+                continue
+            words.append({"text": text, "start": float(w.start), "end": float(w.end)})
+    return words
+
+
 def _fmt_mmss(seconds: float) -> str:
     m = int(seconds // 60)
     s = int(seconds % 60)
     return f"{m}:{s:02d}"
 
 
+# ─────────────────────────────────────────────────────────────────────
+# Claude
+# ─────────────────────────────────────────────────────────────────────
+
 def _format_speakers(speakers: Any) -> str | None:
-    """Project.speakers is jsonb; normalise into a string for the prompt."""
     if not speakers:
         return None
     if isinstance(speakers, str):
@@ -252,7 +472,6 @@ def _format_speakers(speakers: Any) -> str | None:
 
 
 def _call_claude(transcript: str, speakers_note: str | None) -> list[dict]:
-    """Send to Claude, parse JSON array of clips."""
     from anthropic import Anthropic
 
     client = Anthropic()
@@ -268,17 +487,13 @@ def _call_claude(transcript: str, speakers_note: str | None) -> list[dict]:
 
 
 def _parse_clip_json(raw: str) -> list[dict]:
-    """Be liberal about extracting the JSON array if Claude wraps it."""
-    # Strip markdown fences if present
     raw = re.sub(r"^```(?:json)?\s*", "", raw)
     raw = re.sub(r"\s*```$", "", raw)
-    # Find the array
     start = raw.find("[")
     end = raw.rfind("]")
     if start == -1 or end == -1 or end <= start:
         raise RuntimeError(f"Claude did not return a JSON array. Got: {raw[:400]}")
-    json_str = raw[start : end + 1]
-    clips = json.loads(json_str)
+    clips = json.loads(raw[start : end + 1])
     if not isinstance(clips, list):
         raise RuntimeError("Parsed JSON is not an array")
     return clips
@@ -305,21 +520,138 @@ def _insert_clips(sb, project_id: str, user_id: str, clips: list[dict]) -> None:
     sb.table("clips").insert(rows).execute()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Render stub (next slice)
-# ─────────────────────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────
+# ffmpeg render pipeline
+# ─────────────────────────────────────────────────────────────────────
 
-@app.function(image=heavy_image, secrets=secrets, timeout=30 * 60)
-def render_clip(clip_id: str) -> dict:
-    # TODO next slice: cut + reframe + caption + upload
-    return {"clip_id": clip_id, "status": "stub"}
+RATIO_DIMS = {
+    "9:16": (1080, 1920),
+    "1:1": (1080, 1080),
+    "4:5": (1080, 1350),
+    "16:9": (1920, 1080),
+}
+
+
+def _ffmpeg_cut(source: Path, start_s: float, end_s: float, out: Path) -> None:
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{start_s:.3f}", "-to", f"{end_s:.3f}",
+            "-i", str(source),
+            "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+            "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart",
+            "-y", str(out),
+        ],
+        check=True,
+    )
+
+
+def _ffmpeg_reframe(src: Path, out: Path, aspect: str) -> None:
+    w, h = RATIO_DIMS.get(aspect, RATIO_DIMS["9:16"])
+    vf = f"scale=-1:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-i", str(src),
+            "-vf", vf,
+            "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            "-y", str(out),
+        ],
+        check=True,
+    )
+
+
+def _ffmpeg_burn_captions(src: Path, ass_path: Path, out: Path) -> None:
+    # ffmpeg's ass= filter needs the path escaped
+    escaped = str(ass_path).replace(":", r"\:").replace("'", r"\'")
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-i", str(src),
+            "-vf", f"ass={escaped}",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            "-y", str(out),
+        ],
+        check=True,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Caption ASS generation
+# ─────────────────────────────────────────────────────────────────────
+
+def _build_ass(words: list[dict], ass_path: Path, aspect: str) -> None:
+    play_w, play_h = RATIO_DIMS.get(aspect, RATIO_DIMS["9:16"])
+    # Fontsize scales with target height
+    fontsize = int(play_h / 30) if play_h >= play_w else int(play_w / 32)
+    margin_v = int(play_h * 0.10)
+
+    header = (
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        f"PlayResX: {play_w}\n"
+        f"PlayResY: {play_h}\n"
+        "WrapStyle: 2\n"
+        "ScaledBorderAndShadow: yes\n"
+        "\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        f"Style: Default,DejaVu Sans,{fontsize},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,"
+        f"1,0,0,0,100,100,0,0,1,4,2,2,80,80,{margin_v},1\n"
+        "\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+
+    chunks = _chunk_words(words, min_words=3, max_words=5)
+    lines = [header]
+    for chunk in chunks:
+        start = _fmt_ass_time(chunk[0]["start"])
+        end = _fmt_ass_time(chunk[-1]["end"])
+        text = " ".join(w["text"] for w in chunk).upper()
+        # ASS text needs certain chars escaped
+        text = text.replace("\n", " ").replace("{", "").replace("}", "")
+        lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{text}")
+    ass_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _chunk_words(words: list[dict], min_words: int = 3, max_words: int = 5) -> list[list[dict]]:
+    chunks: list[list[dict]] = []
+    current: list[dict] = []
+    for w in words:
+        current.append(w)
+        if len(current) >= max_words:
+            chunks.append(current)
+            current = []
+    if current:
+        if chunks and len(current) < min_words:
+            chunks[-1].extend(current)
+        else:
+            chunks.append(current)
+    return chunks
+
+
+def _fmt_ass_time(seconds: float) -> str:
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = seconds % 60
+    return f"{h}:{m:02d}:{s:05.2f}"
 
 
 @app.local_entrypoint()
 def main() -> None:
-    """Smoke test: `modal run app.py` — requires a project_id arg via env."""
     project_id = os.environ.get("TEST_PROJECT_ID")
-    if not project_id:
-        print("Set TEST_PROJECT_ID=<uuid> to smoke-test analyze_project.")
-        return
-    print(analyze_project.remote(project_id))
+    clip_id = os.environ.get("TEST_CLIP_ID")
+    if clip_id:
+        print(render_clip.remote(clip_id))
+    elif project_id:
+        print(analyze_project.remote(project_id))
+    else:
+        print("Set TEST_PROJECT_ID=<uuid> or TEST_CLIP_ID=<uuid> to smoke test.")
