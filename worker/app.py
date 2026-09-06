@@ -22,9 +22,13 @@ from prompt import SYSTEM_PROMPT, user_message
 app = modal.App("clip-engine")
 
 # Lightweight image for HTTPS dispatchers (~3s cold start).
-lite_image = modal.Image.debian_slim(python_version="3.11").pip_install(
-    "fastapi[standard]>=0.115.0",
-    "supabase>=2.8.0",
+lite_image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .pip_install(
+        "fastapi[standard]>=0.115.0",
+        "supabase>=2.8.0",
+    )
+    .add_local_python_source("prompt")
 )
 
 # GPU image for the heavy work — ffmpeg + faster-whisper + Claude.
@@ -44,6 +48,7 @@ heavy_image = (
     .run_commands(
         "python -c 'from faster_whisper import WhisperModel; WhisperModel(\"medium.en\", device=\"cpu\")'"
     )
+    .add_local_python_source("prompt")
 )
 
 secrets = [modal.Secret.from_name("clip-engine")]
