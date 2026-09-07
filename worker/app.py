@@ -12,12 +12,18 @@ import os
 import re
 import subprocess
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import modal
 
 from prompt import SYSTEM_PROMPT, user_message
+
+
+def _now_iso() -> str:
+    """ISO-8601 timestamp for Supabase updated_at columns."""
+    return datetime.now(timezone.utc).isoformat()
 
 app = modal.App("clip-engine")
 
@@ -124,11 +130,19 @@ def _check_token(payload: dict) -> None:
 
 @app.function(image=heavy_image, secrets=secrets, timeout=60 * 60, gpu="T4")
 def analyze_project(project_id: str) -> dict:
-    sb = _supabase()
-    project = _fetch_project(sb, project_id)
-    user_id = project["user_id"]
-    print(f"[{project_id}] analyze start · user={user_id}")
-    _set_project_status(sb, project_id, "analyzing")
+    print(f"[{project_id}] analyze_project entered")
+    try:
+        sb = _supabase()
+        print(f"[{project_id}] supabase client OK")
+        project = _fetch_project(sb, project_id)
+        user_id = project["user_id"]
+        print(f"[{project_id}] fetched project · user={user_id} · kind={project['source_kind']} · ref={project['source_ref'][:80]}")
+        _set_project_status(sb, project_id, "analyzing")
+        print(f"[{project_id}] status -> analyzing")
+    except Exception as e:
+        import traceback
+        print(f"[{project_id}] PRE-WORK FAILED: {e}\n{traceback.format_exc()}")
+        raise
 
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -150,7 +164,7 @@ def analyze_project(project_id: str) -> dict:
             sb.table("projects").update({
                 "status": "awaiting_selection",
                 "duration_secs": int(duration_secs),
-                "updated_at": "now()",
+                "updated_at": _now_iso(),
             }).eq("id", project_id).execute()
             print(f"[{project_id}] analyze done")
             return {"project_id": project_id, "clips_count": len(clips)}
@@ -265,7 +279,7 @@ def _fetch_clip(sb, clip_id: str) -> dict:
 
 
 def _set_project_status(sb, project_id: str, status: str, error_message: str | None = None):
-    payload: dict[str, Any] = {"status": status, "updated_at": "now()"}
+    payload: dict[str, Any] = {"status": status, "updated_at": _now_iso()}
     if error_message:
         payload["error_message"] = error_message[:2000]
     sb.table("projects").update(payload).eq("id", project_id).execute()
@@ -290,7 +304,7 @@ def _maybe_finalize_project(sb, project_id: str) -> None:
     if any(r["render_status"] in ("pending", "rendering") for r in rows):
         return
     sb.table("projects").update(
-        {"status": "done", "updated_at": "now()"}
+        {"status": "done", "updated_at": _now_iso()}
     ).eq("id", project_id).execute()
 
 
