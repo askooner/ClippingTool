@@ -43,10 +43,18 @@ heavy_image = (
         "nvidia/cuda:12.4.0-runtime-ubuntu22.04",
         add_python="3.11",
     )
-    .apt_install("ffmpeg", "wget", "fonts-dejavu-core", "fonts-dejavu-extra")
+    .apt_install(
+        "ffmpeg", "wget", "curl", "unzip",
+        "fonts-dejavu-core", "fonts-dejavu-extra",
+    )
+    .run_commands(
+        # Deno gives yt-dlp a JS runtime — needed for newer YouTube extractors.
+        "curl -fsSL https://deno.land/install.sh | sh",
+        "ln -sf /root/.deno/bin/deno /usr/local/bin/deno",
+    )
     .pip_install(
         "faster-whisper>=1.0.3",
-        "yt-dlp>=2024.10.7",
+        "yt-dlp>=2026.1.1",
         "anthropic>=0.39.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
@@ -340,6 +348,9 @@ def _pull_source_into_storage(sb, project: dict, tmpdir: Path) -> Path:
         subprocess.run(
             [
                 "yt-dlp",
+                # Multiple player clients — falls back if one is blocked
+                "--extractor-args", "youtube:player_client=ios,web_safari,tv",
+                "--no-check-certificate",
                 "-f",
                 "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
                 "--merge-output-format", "mp4",
@@ -378,6 +389,8 @@ def _pull_source_from_storage(sb, project: dict, tmpdir: Path) -> Path:
         subprocess.run(
             [
                 "yt-dlp",
+                "--extractor-args", "youtube:player_client=ios,web_safari,tv",
+                "--no-check-certificate",
                 "-f",
                 "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
                 "--merge-output-format", "mp4",
