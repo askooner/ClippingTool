@@ -258,10 +258,23 @@ def render_clip(clip_id: str) -> dict:
 
 def _supabase():
     from supabase import create_client
-    return create_client(
-        os.environ["SUPABASE_URL"],
-        os.environ["SUPABASE_SERVICE_ROLE_KEY"],
-    )
+
+    url = os.environ["SUPABASE_URL"]
+    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+
+    # Diagnostics: catch hidden non-ASCII chars from copy-paste-through-terminal.
+    for name, val in [("SUPABASE_URL", url), ("SUPABASE_SERVICE_ROLE_KEY", key)]:
+        bad = [(i, hex(ord(c))) for i, c in enumerate(val) if ord(c) > 127 or ord(c) < 32 and c != "\n"]
+        if bad:
+            preview = " ".join(f"pos={i}:{h}" for i, h in bad[:10])
+            print(f"[env] !!! {name} has {len(bad)} bad chars: {preview}")
+            raise RuntimeError(
+                f"{name} contains non-ASCII / control characters at {bad[:5]}. "
+                "Reset it via the Modal dashboard using clean text."
+            )
+        print(f"[env] {name} OK · len={len(val)} · first10={val[:10]!r} · last10={val[-10:]!r}")
+
+    return create_client(url.strip(), key.strip())
 
 
 def _fetch_project(sb, project_id: str) -> dict:
