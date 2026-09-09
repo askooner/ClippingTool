@@ -406,22 +406,37 @@ def _download_url_to(url: str, out: Path) -> None:
 def _yt_dlp_download(url: str, out: Path) -> None:
     # Widest reasonable fan-out of player clients. yt-dlp will try each in
     # order until one produces streams.
+    args = [
+        "yt-dlp",
+        "--extractor-args",
+        "youtube:player_client=default,mweb,web_creator,tv_embedded,ios,web_safari",
+        "--user-agent",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+        "(KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+        "--no-check-certificate",
+        "--retries", "3",
+        "-f",
+        "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+        "--merge-output-format", "mp4",
+        "-o", str(out),
+    ]
+
+    # Route through a residential proxy if one is configured — this is how
+    # we look like a real viewer instead of a Modal data-center IP that
+    # YouTube reflexively blocks.
+    proxy = os.environ.get("YT_DLP_PROXY", "").strip()
+    if proxy:
+        args.extend(["--proxy", proxy])
+        # Log only the host:port portion so we don't leak creds
+        host = proxy.split("@")[-1] if "@" in proxy else proxy
+        print(f"[dl] yt-dlp via proxy: {host}")
+    else:
+        print("[dl] yt-dlp direct (no YT_DLP_PROXY set)")
+
+    args.append(url)
+
     subprocess.run(
-        [
-            "yt-dlp",
-            "--extractor-args",
-            "youtube:player_client=default,mweb,web_creator,tv_embedded,ios,web_safari",
-            "--user-agent",
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-            "(KHTML, like Gecko) Version/17.5 Safari/605.1.15",
-            "--no-check-certificate",
-            "--retries", "3",
-            "-f",
-            "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-            "--merge-output-format", "mp4",
-            "-o", str(out),
-            url,
-        ],
+        args,
         check=True,
         capture_output=True,
         text=True,
