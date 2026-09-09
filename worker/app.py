@@ -345,20 +345,7 @@ def _pull_source_into_storage(sb, project: dict, tmpdir: Path) -> Path:
 
     if kind == "youtube_url":
         out = tmpdir / "source.mp4"
-        subprocess.run(
-            [
-                "yt-dlp",
-                # Multiple player clients — falls back if one is blocked
-                "--extractor-args", "youtube:player_client=ios,web_safari,tv",
-                "--no-check-certificate",
-                "-f",
-                "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-                "--merge-output-format", "mp4",
-                "-o", str(out),
-                ref,
-            ],
-            check=True,
-        )
+        _download_url_to(ref, out)
         # Stash the downloaded file in `uploads/` so render_clip has it.
         storage_path = f"{project['user_id']}/{project['id']}/source.mp4"
         with open(out, "rb") as f:
@@ -382,26 +369,113 @@ def _pull_source_from_storage(sb, project: dict, tmpdir: Path) -> Path:
     ref = project["source_ref"]
 
     # For YouTube URL projects that never went through the updated
-    # analyze step (source_ref still starts with http), fall back to
-    # yt-dlp.
+    # analyze step (source_ref still starts with http), fall through
+    # to the same URL download path.
     if ref.startswith("http"):
         out = tmpdir / "source.mp4"
-        subprocess.run(
-            [
-                "yt-dlp",
-                "--extractor-args", "youtube:player_client=ios,web_safari,tv",
-                "--no-check-certificate",
-                "-f",
-                "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-                "--merge-output-format", "mp4",
-                "-o", str(out),
-                ref,
-            ],
-            check=True,
-        )
+        _download_url_to(ref, out)
         return out
 
     return _download_from_uploads(sb, ref, tmpdir)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# URL download strategy:
+#   1. yt-dlp with an aggressive fan-out of player clients
+#   2. Cobalt (open-source YouTube extractor) as fallback for when
+#      YouTube blocks us at the yt-dlp layer
+# ─────────────────────────────────────────────────────────────────────
+
+def _download_url_to(url: str, out: Path) -> None:
+    errors: list[str] = []
+    for name, fn in (("yt-dlp", _yt_dlp_download), ("cobalt", _cobalt_download)):
+        try:
+            print(f"[dl] trying {name} for {url[:80]}")
+            fn(url, out)
+            if out.exists() and out.stat().st_size > 0:
+                print(f"[dl] {name} succeeded · size={out.stat().st_size // 1024} KB")
+                return
+            errors.append(f"{name}: produced empty file")
+        except Exception as e:
+            msg = f"{name}: {type(e).__name__}: {e}"
+            print(f"[dl] {msg}")
+            errors.append(msg)
+    raise RuntimeError("All download strategies failed:\n  " + "\n  ".join(errors))
+
+
+def _yt_dlp_download(url: str, out: Path) -> None:
+    # Widest reasonable fan-out of player clients. yt-dlp will try each in
+    # order until one produces streams.
+    subprocess.run(
+        [
+            "yt-dlp",
+            "--extractor-args",
+            "youtube:player_client=default,mweb,web_creator,tv_embedded,ios,web_safari",
+            "--user-agent",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+            "(KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+            "--no-check-certificate",
+            "--retries", "3",
+            "-f",
+            "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "--merge-output-format", "mp4",
+            "-o", str(out),
+            url,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+
+
+def _cobalt_download(url: str, out: Path) -> None:
+    """Cobalt (cobalt.tools) is an open-source YouTube extractor that
+    handles the bot-detection dance server-side and hands us a signed
+    download URL. Works from cloud IPs where yt-dlp is blocked."""
+    import urllib.request
+    import urllib.error
+
+    payload = json.dumps({
+        "url": url,
+        "videoQuality": "720",
+        "audioFormat": "mp3",
+        "downloadMode": "auto",
+        "filenameStyle": "basic",
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://api.cobalt.tools/",
+        data=payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "clip-engine/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Cobalt HTTP {e.code}: {e.read()[:300].decode('utf-8', errors='replace')}")
+
+    status = body.get("status")
+    if status not in ("tunnel", "redirect"):
+        raise RuntimeError(f"Cobalt refused: status={status} error={body.get('error', body)}")
+
+    dl_url = body.get("url")
+    if not dl_url:
+        raise RuntimeError(f"Cobalt returned no URL: {body}")
+
+    # Cobalt returns a URL; stream it to disk
+    with urllib.request.urlopen(dl_url, timeout=600) as resp:
+        with open(out, "wb") as f:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
 
 
 def _download_from_uploads(sb, ref: str, tmpdir: Path) -> Path:
