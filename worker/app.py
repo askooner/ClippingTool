@@ -404,8 +404,6 @@ def _download_url_to(url: str, out: Path) -> None:
 
 
 def _yt_dlp_download(url: str, out: Path) -> None:
-    # Widest reasonable fan-out of player clients. yt-dlp will try each in
-    # order until one produces streams.
     args = [
         "yt-dlp",
         "--extractor-args",
@@ -421,27 +419,37 @@ def _yt_dlp_download(url: str, out: Path) -> None:
         "-o", str(out),
     ]
 
-    # Route through a residential proxy if one is configured — this is how
-    # we look like a real viewer instead of a Modal data-center IP that
-    # YouTube reflexively blocks.
-    proxy = os.environ.get("YT_DLP_PROXY", "").strip()
+    # Dump every relevant env var so we can see what Modal actually gave us.
+    all_env_keys = sorted(k for k in os.environ if "PROXY" in k.upper() or "YT" in k.upper())
+    print(f"[env-dbg] proxy-ish keys visible: {all_env_keys}", flush=True)
+    raw = os.environ.get("YT_DLP_PROXY", "")
+    print(f"[env-dbg] YT_DLP_PROXY raw len={len(raw)} repr={raw[:8]!r}...", flush=True)
+
+    proxy = raw.strip()
     if proxy:
         args.extend(["--proxy", proxy])
-        # Log only the host:port portion so we don't leak creds
         host = proxy.split("@")[-1] if "@" in proxy else proxy
-        print(f"[dl] yt-dlp via proxy: {host}")
+        print(f"[dl] yt-dlp via proxy: {host}", flush=True)
     else:
-        print("[dl] yt-dlp direct (no YT_DLP_PROXY set)")
+        print("[dl] yt-dlp DIRECT (no YT_DLP_PROXY set — proxy env missing!)", flush=True)
 
     args.append(url)
 
-    subprocess.run(
+    # Capture stderr so we see why yt-dlp actually failed (bot check vs proxy vs
+    # something else)
+    result = subprocess.run(
         args,
-        check=True,
         capture_output=True,
         text=True,
         timeout=600,
     )
+    if result.returncode != 0:
+        # Print the last stderr lines so we can see what really happened
+        stderr_tail = "\n".join(result.stderr.strip().splitlines()[-15:])
+        print(f"[dl] yt-dlp stderr tail:\n{stderr_tail}", flush=True)
+        raise subprocess.CalledProcessError(
+            result.returncode, args, result.stdout, result.stderr
+        )
 
 
 def _cobalt_download(url: str, out: Path) -> None:
