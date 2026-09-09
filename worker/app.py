@@ -344,20 +344,12 @@ def _pull_source_into_storage(sb, project: dict, tmpdir: Path) -> Path:
         return _download_from_uploads(sb, ref, tmpdir)
 
     if kind == "youtube_url":
+        # Download to ephemeral disk only. Don't try to cache in Supabase
+        # Storage — the single-shot upload endpoint caps at 50MB on the
+        # free tier and podcast videos routinely exceed that. render_clip
+        # can re-download from the same URL through the same proxy.
         out = tmpdir / "source.mp4"
         _download_url_to(ref, out)
-        # Stash the downloaded file in `uploads/` so render_clip has it.
-        storage_path = f"{project['user_id']}/{project['id']}/source.mp4"
-        with open(out, "rb") as f:
-            sb.storage.from_("uploads").upload(
-                storage_path,
-                f.read(),
-                file_options={"content-type": "video/mp4", "upsert": "true"},
-            )
-        # Rewrite source_ref so future workers know where to find it.
-        sb.table("projects").update({"source_ref": storage_path}).eq(
-            "id", project["id"]
-        ).execute()
         return out
 
     raise RuntimeError(f"Unknown source_kind: {kind}")
