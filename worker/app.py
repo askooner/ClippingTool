@@ -403,6 +403,9 @@ def _yt_dlp_download(url: str, out: Path) -> None:
         "--user-agent",
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
         "(KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+        # Enable the EJS challenge solver — needed to bypass YouTube's newer
+        # JS challenges. Uses the deno runtime we installed in the image.
+        "--remote-components", "ejs:github",
         "--no-check-certificate",
         "--retries", "3",
         "-f",
