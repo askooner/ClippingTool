@@ -41,7 +41,7 @@ const ASPECT_OPTIONS: Array<{
 
 const FONT_OPTIONS: Array<{ value: CaptionStyle["font"]; label: string }> = [
   { value: "anton", label: "Anton (Impact-style, reels)" },
-  { value: "inter", label: "Inter Bold (modern)" },
+  { value: "inter", label: "Liberation Bold (modern)" },
   { value: "sans-bold", label: "Sans Bold (clean)" },
   { value: "sans", label: "Sans (light)" },
 ];

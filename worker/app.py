@@ -52,13 +52,13 @@ heavy_image = (
         # Deno gives yt-dlp a JS runtime — needed for newer YouTube extractors.
         "curl -fsSL https://deno.land/install.sh | sh",
         "ln -sf /root/.deno/bin/deno /usr/local/bin/deno",
-        # Install Anton (Impact-like reels/shorts caption font) + Inter
-        # (modern sans-serif) so users have real style variety.
+        # Install Anton (Impact-like reels/shorts caption font). The
+        # other font options in the UI ("inter"/"sans-bold"/"sans")
+        # resolve to fonts already provided by fonts-liberation2 +
+        # fonts-dejavu-*.
         "mkdir -p /usr/share/fonts/truetype/custom",
         "wget -qO /usr/share/fonts/truetype/custom/Anton-Regular.ttf "
         "https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf",
-        "wget -qO /usr/share/fonts/truetype/custom/Inter-Bold.ttf "
-        "https://github.com/rsms/inter/raw/master/docs/font-files/Inter-Bold.otf",
         "fc-cache -fv",
     )
     .pip_install(
@@ -737,10 +737,12 @@ def _ffmpeg_burn_captions(src: Path, ass_path: Path, out: Path) -> None:
 #   7: top-left       8: top-center       9: top-right
 _POSITION_ALIGN = {"bottom": 2, "middle": 5, "top": 8}
 
-# Font family → the actual name libass sees after fc-cache
+# Font family → the actual name libass sees after fc-cache.
+# "inter" falls back to Liberation Sans Bold — visually close, no
+# extra install cost. Anton is downloaded during image build.
 _FONT_MAP = {
     "anton": "Anton",
-    "inter": "Inter",
+    "inter": "Liberation Sans",
     "sans": "DejaVu Sans",
     "sans-bold": "DejaVu Sans",  # bold flag flipped in style
     "liberation": "Liberation Sans",
