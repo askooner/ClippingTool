@@ -743,7 +743,11 @@ def _ffmpeg_cut(source: Path, start_s: float, end_s: float, out: Path) -> None:
 
 def _ffmpeg_reframe(src: Path, out: Path, aspect: str) -> None:
     w, h = RATIO_DIMS.get(aspect, RATIO_DIMS["9:16"])
-    vf = f"scale=-1:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+    # Scale so the frame COVERS both target dims (aspect preserved),
+    # then crop the excess. Works whether source is bigger or smaller
+    # than target — the old `scale=-1:H` variant blew up on sources
+    # narrower than the target width because crop had nothing to trim.
+    vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
     subprocess.run(
         [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
