@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from datetime import datetime, timezone
@@ -19,6 +20,15 @@ from typing import Any
 import modal
 
 from prompt import SYSTEM_PROMPT, user_message
+
+
+# Persistent volume for caching source videos across function invocations.
+# analyze downloads once, all render_clips read from cache — avoids the
+# "each render re-downloads 200MB through the proxy" bandwidth spiral.
+source_cache = modal.Volume.from_name(
+    "clip-engine-source-cache", create_if_missing=True
+)
+CACHE_MOUNT = "/cache"
 
 
 def _now_iso() -> str:
@@ -145,7 +155,13 @@ def _check_token(payload: dict) -> None:
 # ANALYZE: transcribe → Claude → write clip candidates
 # ═════════════════════════════════════════════════════════════════════
 
-@app.function(image=heavy_image, secrets=secrets, timeout=60 * 60, gpu="T4")
+@app.function(
+    image=heavy_image,
+    secrets=secrets,
+    timeout=60 * 60,
+    gpu="T4",
+    volumes={CACHE_MOUNT: source_cache},
+)
 def analyze_project(project_id: str) -> dict:
     print(f"[{project_id}] analyze_project entered")
     try:
@@ -198,7 +214,13 @@ def analyze_project(project_id: str) -> dict:
 # RENDER: cut → reframe → burn captions → upload
 # ═════════════════════════════════════════════════════════════════════
 
-@app.function(image=heavy_image, secrets=secrets, timeout=30 * 60, gpu="T4")
+@app.function(
+    image=heavy_image,
+    secrets=secrets,
+    timeout=30 * 60,
+    gpu="T4",
+    volumes={CACHE_MOUNT: source_cache},
+)
 def render_clip(clip_id: str) -> dict:
     sb = _supabase()
     clip = _fetch_clip(sb, clip_id)
@@ -344,40 +366,66 @@ def _maybe_finalize_project(sb, project_id: str) -> None:
 # ─────────────────────────────────────────────────────────────────────
 
 def _pull_source_into_storage(sb, project: dict, tmpdir: Path) -> Path:
-    """During analyze: get the source onto local disk AND ensure the
-    file is in the `uploads/` bucket so render_clip can reuse it."""
-    kind = project["source_kind"]
-    ref = project["source_ref"]
-
-    if kind == "upload":
-        return _download_from_uploads(sb, ref, tmpdir)
-
-    if kind == "youtube_url":
-        # Download to ephemeral disk only. Don't try to cache in Supabase
-        # Storage — the single-shot upload endpoint caps at 50MB on the
-        # free tier and podcast videos routinely exceed that. render_clip
-        # can re-download from the same URL through the same proxy.
-        out = tmpdir / "source.mp4"
-        _download_url_to(ref, out)
-        return out
-
-    raise RuntimeError(f"Unknown source_kind: {kind}")
+    """Analyze entrypoint — cache-aware source fetch."""
+    return _pull_source_cached(sb, project, tmpdir)
 
 
 def _pull_source_from_storage(sb, project: dict, tmpdir: Path) -> Path:
-    """During render: source is guaranteed to be in `uploads/` bucket
-    (analyze already put it there for URL projects)."""
+    """Render entrypoint — same cache-aware fetch. If analyze already
+    cached the source for this project, render skips the download
+    entirely, saving ~200MB of proxy bandwidth per clip."""
+    return _pull_source_cached(sb, project, tmpdir)
+
+
+def _pull_source_cached(sb, project: dict, tmpdir: Path) -> Path:
+    """Get source video for a project. Tries the persistent Modal Volume
+    cache first; on miss, downloads (from Supabase Storage for uploads or
+    yt-dlp+proxy for URLs) and populates the cache for the next caller."""
+    project_id = project["id"]
+    kind = project["source_kind"]
     ref = project["source_ref"]
 
-    # For YouTube URL projects that never went through the updated
-    # analyze step (source_ref still starts with http), fall through
-    # to the same URL download path.
-    if ref.startswith("http"):
-        out = tmpdir / "source.mp4"
-        _download_url_to(ref, out)
-        return out
+    # Cache path: /cache/sources/{project_id}.{ext}
+    ext = "mp4"
+    if kind == "upload" and "." in ref:
+        ext = ref.rsplit(".", 1)[-1]
+    cache_path = Path(CACHE_MOUNT) / "sources" / f"{project_id}.{ext}"
 
-    return _download_from_uploads(sb, ref, tmpdir)
+    # Refresh view of the volume so we see any writes from a peer container
+    try:
+        source_cache.reload()
+    except Exception as e:
+        print(f"[cache] reload failed (non-fatal): {e}")
+
+    if cache_path.exists() and cache_path.stat().st_size > 0:
+        size_mb = cache_path.stat().st_size / (1024 * 1024)
+        print(f"[cache] HIT · {cache_path.name} · {size_mb:.1f} MB", flush=True)
+        # Copy to tmpdir so downstream ffmpeg has a stable, cleanable path
+        local = tmpdir / f"source.{ext}"
+        shutil.copy(cache_path, local)
+        return local
+
+    print(f"[cache] MISS · downloading source for {project_id}", flush=True)
+
+    if kind == "upload":
+        local = _download_from_uploads(sb, ref, tmpdir)
+    elif kind == "youtube_url":
+        local = tmpdir / f"source.{ext}"
+        _download_url_to(ref, local)
+    else:
+        raise RuntimeError(f"Unknown source_kind: {kind}")
+
+    # Populate cache for the next render
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(local, cache_path)
+        source_cache.commit()
+        size_mb = cache_path.stat().st_size / (1024 * 1024)
+        print(f"[cache] SAVED · {size_mb:.1f} MB written to volume", flush=True)
+    except Exception as e:
+        print(f"[cache] save failed (non-fatal): {e}", flush=True)
+
+    return local
 
 
 # ─────────────────────────────────────────────────────────────────────
