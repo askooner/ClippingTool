@@ -224,6 +224,17 @@ def analyze_project(project_id: str) -> dict:
 def render_clip(clip_id: str) -> dict:
     sb = _supabase()
     clip = _fetch_clip(sb, clip_id)
+
+    # Idempotency: if a peer invocation already finished this clip
+    # successfully, don't repeat the work (and don't risk clobbering
+    # the success with a failure).
+    if (
+        clip.get("render_status") == "done"
+        and clip.get("clip_storage_path")
+    ):
+        print(f"[{clip_id}] already rendered, skipping duplicate spawn")
+        return {"clip_id": clip_id, "status": "already_done"}
+
     project = _fetch_project(sb, clip["project_id"])
     print(f"[{clip_id}] render start · project={project['id']}")
 
@@ -286,7 +297,19 @@ def render_clip(clip_id: str) -> dict:
         import traceback
         err = f"{type(e).__name__}: {e}"
         print(f"[{clip_id}] render FAILED: {err}\n{traceback.format_exc()}")
-        sb.table("clips").update({"render_status": "failed"}).eq("id", clip_id).execute()
+        # Don't clobber a peer render that already succeeded.
+        current = (
+            sb.table("clips")
+            .select("render_status")
+            .eq("id", clip_id)
+            .single()
+            .execute()
+            .data
+        )
+        if current and current.get("render_status") == "done":
+            print(f"[{clip_id}] peer render already succeeded — not overwriting")
+        else:
+            sb.table("clips").update({"render_status": "failed"}).eq("id", clip_id).execute()
         _maybe_finalize_project(sb, project["id"])
         return {"clip_id": clip_id, "error": err}
 
