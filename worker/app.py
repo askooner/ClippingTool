@@ -718,11 +718,15 @@ def _insert_clips(sb, project_id: str, user_id: str, clips: list[dict]) -> None:
 # ffmpeg render pipeline
 # ─────────────────────────────────────────────────────────────────────
 
+# 720p-family output sizes. Instagram/TikTok/YouTube Shorts all downscale
+# to <=720 on the short edge on mobile playback anyway, and Supabase free
+# tier caps single-shot uploads at 50MB — 1080p at CRF 23 blows past that
+# for anything over ~90s. Files render smaller, upload always succeeds.
 RATIO_DIMS = {
-    "9:16": (1080, 1920),
-    "1:1": (1080, 1080),
-    "4:5": (1080, 1350),
-    "16:9": (1920, 1080),
+    "9:16": (720, 1280),
+    "1:1": (720, 720),
+    "4:5": (720, 900),
+    "16:9": (1280, 720),
 }
 
 
@@ -770,8 +774,10 @@ def _ffmpeg_burn_captions(src: Path, ass_path: Path, out: Path) -> None:
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             "-i", str(src),
             "-vf", f"ass={escaped}",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "20",
-            "-c:a", "copy",
+            # crf=26 + 720p keeps a 3-4 min clip comfortably under
+            # Supabase's 50MB single-shot upload cap.
+            "-c:v", "libx264", "-preset", "fast", "-crf", "26",
+            "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart",
             "-y", str(out),
         ],
