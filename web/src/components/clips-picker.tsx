@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { startRender, toggleClipSelected } from "@/app/actions/projects";
+import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
 
 export type ClipRow = {
   id: string;
@@ -34,6 +35,7 @@ export function ClipsPicker({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [style, setStyle] = useState<RenderStyle>(DEFAULT_STYLE);
 
   const selectedCount = clips.filter((c) => c.selected).length;
 
@@ -58,7 +60,7 @@ export function ClipsPicker({
     if (selectedCount === 0) return;
     setError(null);
     setRendering(true);
-    const result = await startRender(projectId);
+    const result = await startRender(projectId, style);
     if (!result.ok) {
       setError(result.error ?? "Something went wrong.");
       setRendering(false);
@@ -98,6 +100,10 @@ export function ClipsPicker({
           disabled={rendering}
         />
       ))}
+
+      <div className="mt-4">
+        <StylePanel style={style} onChange={setStyle} disabled={rendering} />
+      </div>
 
       {error ? (
         <p className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300">

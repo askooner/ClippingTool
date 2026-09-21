@@ -124,13 +124,20 @@ export async function retryAnalyze(
   return { ok: result.ok, error: result.error };
 }
 
+export type RenderStyleInput = {
+  aspect_ratio: string;
+  caption_style: Record<string, unknown>;
+};
+
 /**
  * Kick off render for all selected clips in a project.
- * Sets project.status='rendering' and spawns render_clip on Modal for
- * each selected clip.
+ * Sets project.status='rendering', applies the chosen style (aspect
+ * ratio + caption_style jsonb) to every selected clip, then spawns
+ * render_clip on Modal.
  */
 export async function startRender(
   projectId: string,
+  style?: RenderStyleInput,
 ): Promise<{ ok: boolean; count?: number; error?: string }> {
   const supabase = await createClient();
   const {
@@ -155,9 +162,13 @@ export async function startRender(
     .update({ status: "rendering", updated_at: new Date().toISOString() })
     .eq("id", projectId);
 
+  const clipUpdate: Record<string, unknown> = { render_status: "pending" };
+  if (style?.aspect_ratio) clipUpdate.aspect_ratio = style.aspect_ratio;
+  if (style?.caption_style) clipUpdate.caption_style = style.caption_style;
+
   await admin
     .from("clips")
-    .update({ render_status: "pending" })
+    .update(clipUpdate)
     .eq("project_id", projectId)
     .eq("selected", true);
 

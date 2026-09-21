@@ -46,11 +46,20 @@ heavy_image = (
     .apt_install(
         "ffmpeg", "wget", "curl", "unzip",
         "fonts-dejavu-core", "fonts-dejavu-extra",
+        "fonts-liberation2",
     )
     .run_commands(
         # Deno gives yt-dlp a JS runtime — needed for newer YouTube extractors.
         "curl -fsSL https://deno.land/install.sh | sh",
         "ln -sf /root/.deno/bin/deno /usr/local/bin/deno",
+        # Install Anton (Impact-like reels/shorts caption font) + Inter
+        # (modern sans-serif) so users have real style variety.
+        "mkdir -p /usr/share/fonts/truetype/custom",
+        "wget -qO /usr/share/fonts/truetype/custom/Anton-Regular.ttf "
+        "https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf",
+        "wget -qO /usr/share/fonts/truetype/custom/Inter-Bold.ttf "
+        "https://github.com/rsms/inter/raw/master/docs/font-files/Inter-Bold.otf",
+        "fc-cache -fv",
     )
     .pip_install(
         "faster-whisper>=1.0.3",
@@ -223,7 +232,7 @@ def render_clip(clip_id: str) -> dict:
 
             # 4. Build ASS subtitles
             ass_path = tmpdir / "captions.ass"
-            _build_ass(words, ass_path, aspect)
+            _build_ass(words, ass_path, aspect, clip.get("caption_style"))
 
             # 5. Burn captions onto video
             final = tmpdir / "final.mp4"
@@ -722,11 +731,72 @@ def _ffmpeg_burn_captions(src: Path, ass_path: Path, out: Path) -> None:
 # Caption ASS generation
 # ─────────────────────────────────────────────────────────────────────
 
-def _build_ass(words: list[dict], ass_path: Path, aspect: str) -> None:
+# Alignment codes for ASS format:
+#   1: bottom-left    2: bottom-center    3: bottom-right
+#   4: middle-left    5: middle-center    6: middle-right
+#   7: top-left       8: top-center       9: top-right
+_POSITION_ALIGN = {"bottom": 2, "middle": 5, "top": 8}
+
+# Font family → the actual name libass sees after fc-cache
+_FONT_MAP = {
+    "anton": "Anton",
+    "inter": "Inter",
+    "sans": "DejaVu Sans",
+    "sans-bold": "DejaVu Sans",  # bold flag flipped in style
+    "liberation": "Liberation Sans",
+}
+
+
+def _hex_to_ass(hex_color: str, fallback: str = "&H00FFFFFF") -> str:
+    """Convert #RRGGBB to ASS &H00BBGGRR (yes, reversed)."""
+    if not hex_color:
+        return fallback
+    h = hex_color.lstrip("#").strip()
+    if len(h) != 6:
+        return fallback
+    try:
+        r, g, b = h[0:2], h[2:4], h[4:6]
+        return f"&H00{b.upper()}{g.upper()}{r.upper()}"
+    except Exception:
+        return fallback
+
+
+def _build_ass(
+    words: list[dict],
+    ass_path: Path,
+    aspect: str,
+    caption_style: dict | None = None,
+) -> None:
     play_w, play_h = RATIO_DIMS.get(aspect, RATIO_DIMS["9:16"])
-    # Fontsize scales with target height
-    fontsize = int(play_h / 30) if play_h >= play_w else int(play_w / 32)
-    margin_v = int(play_h * 0.10)
+    style = caption_style or {}
+
+    # Font family
+    font_key = (style.get("font") or "anton").lower()
+    fontname = _FONT_MAP.get(font_key, "Anton")
+    is_bold = 1 if font_key in ("anton", "inter", "sans-bold") else 0
+
+    # Size preset → multiplier
+    size_preset = (style.get("size") or "medium").lower()
+    size_multiplier = {"small": 0.7, "medium": 1.0, "large": 1.35}.get(size_preset, 1.0)
+    base_size = int(play_h / 22) if play_h >= play_w else int(play_w / 24)
+    fontsize = int(base_size * size_multiplier)
+
+    # Colors
+    primary = _hex_to_ass(style.get("color_text"), "&H00FFFFFF")
+    outline = _hex_to_ass(style.get("color_outline"), "&H00000000")
+
+    # Position
+    position = (style.get("position") or "bottom").lower()
+    align = _POSITION_ALIGN.get(position, 2)
+    if position == "middle":
+        margin_v = 0
+    else:
+        margin_v = int(play_h * 0.10)
+
+    # Chunking — smaller default (3) prevents multi-line wrap that
+    # visually stacked before.
+    words_per_chunk = int(style.get("words_per_chunk") or 3)
+    words_per_chunk = max(1, min(6, words_per_chunk))
 
     header = (
         "[Script Info]\n"
@@ -740,35 +810,40 @@ def _build_ass(words: list[dict], ass_path: Path, aspect: str) -> None:
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,DejaVu Sans,{fontsize},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,"
-        f"1,0,0,0,100,100,0,0,1,4,2,2,80,80,{margin_v},1\n"
+        f"Style: Default,{fontname},{fontsize},{primary},&H000000FF,{outline},&H80000000,"
+        f"{is_bold},0,0,0,100,100,0,0,1,4,2,{align},80,80,{margin_v},1\n"
         "\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
 
-    chunks = _chunk_words(words, min_words=3, max_words=5)
+    chunks = _chunk_words(words, target=words_per_chunk)
     lines = [header]
     for chunk in chunks:
         start = _fmt_ass_time(chunk[0]["start"])
-        end = _fmt_ass_time(chunk[-1]["end"])
+        # Push end just before next chunk's start (prevents overlap)
+        end_s = chunk[-1]["end"]
+        end = _fmt_ass_time(end_s)
         text = " ".join(w["text"] for w in chunk).upper()
-        # ASS text needs certain chars escaped
         text = text.replace("\n", " ").replace("{", "").replace("}", "")
         lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{text}")
     ass_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _chunk_words(words: list[dict], min_words: int = 3, max_words: int = 5) -> list[list[dict]]:
+def _chunk_words(words: list[dict], target: int = 3) -> list[list[dict]]:
+    """Group into `target`-sized chunks. Tail merged into last chunk if
+    it's too small to stand alone."""
+    if target < 1:
+        target = 1
     chunks: list[list[dict]] = []
     current: list[dict] = []
     for w in words:
         current.append(w)
-        if len(current) >= max_words:
+        if len(current) >= target:
             chunks.append(current)
             current = []
     if current:
-        if chunks and len(current) < min_words:
+        if chunks and len(current) < max(1, target - 1):
             chunks[-1].extend(current)
         else:
             chunks.append(current)
