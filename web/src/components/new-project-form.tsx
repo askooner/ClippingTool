@@ -138,48 +138,51 @@ export function NewProjectForm() {
         />
       </div>
 
-      {mode === "url" ? (
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-            Video URL
-          </label>
-          <input
-            type="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://youtube.com/watch?v=..."
-            className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder:text-zinc-500 focus:border-indigo-400 focus:outline-none"
-            disabled={busy}
-          />
-          <p className="mt-2 text-xs text-zinc-500">
-            YouTube, Vimeo, or any direct video URL.
-          </p>
-        </div>
-      ) : (
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-            Video file
-          </label>
-          <input
-            type="file"
-            accept="video/*,audio/*"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-300 file:mr-4 file:rounded file:border-0 file:bg-indigo-500 file:px-3 file:py-1.5 file:text-white hover:file:bg-indigo-400"
-            disabled={busy}
-          />
-          <p className="mt-2 text-xs text-zinc-500">
-            MP4, MOV, MP3 — up to 5 GB.
-          </p>
-          {progress !== null ? (
-            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-              <div
-                className="h-full bg-indigo-500 transition-all"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-          ) : null}
-        </div>
-      )}
+      {/*
+        Always render both inputs; hide the inactive one with `hidden`.
+        React reconciles each input to itself across renders, so neither
+        goes from controlled to uncontrolled when the mode switches.
+      */}
+      <div hidden={mode !== "url"}>
+        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
+          Video URL
+        </label>
+        <input
+          type="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://youtube.com/watch?v=..."
+          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder:text-zinc-500 focus:border-indigo-400 focus:outline-none"
+          disabled={busy || mode !== "url"}
+        />
+        <p className="mt-2 text-xs text-zinc-500">
+          YouTube, Vimeo, or any direct video URL.
+        </p>
+      </div>
+
+      <div hidden={mode !== "upload"}>
+        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
+          Video file
+        </label>
+        <input
+          type="file"
+          accept="video/*,audio/*"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          className="block w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-300 file:mr-4 file:rounded file:border-0 file:bg-indigo-500 file:px-3 file:py-1.5 file:text-white hover:file:bg-indigo-400"
+          disabled={busy || mode !== "upload"}
+        />
+        <p className="mt-2 text-xs text-zinc-500">
+          MP4, MOV, MP3 — up to 5 GB.
+        </p>
+        {progress !== null ? (
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+            <div
+              className="h-full bg-indigo-500 transition-all"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        ) : null}
+      </div>
 
       {error ? (
         <p className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300">
