@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 
 import { startRender, toggleClipSelected } from "@/app/actions/projects";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
+import { StylePreview } from "@/components/style-preview";
 
 export type ClipRow = {
   id: string;
@@ -101,8 +102,11 @@ export function ClipsPicker({
         />
       ))}
 
-      <div className="mt-4">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_minmax(280px,360px)]">
         <StylePanel style={style} onChange={setStyle} disabled={rendering} />
+        <div className="lg:sticky lg:top-4 lg:self-start">
+          <StylePreview style={style} />
+        </div>
       </div>
 
       {error ? (
