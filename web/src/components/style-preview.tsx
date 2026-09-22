@@ -86,10 +86,12 @@ export function StylePreview({ style }: { style: RenderStyle }) {
           className="relative overflow-hidden rounded-md shadow-lg"
           style={{
             aspectRatio: `${ratio}`,
-            // Cap by both height and width so 16:9 stays visible and
-            // 9:16 doesn't blow the panel.
-            height: "min(420px, 60vh)",
-            maxWidth: "100%",
+            width: "100%",
+            // Cap BOTH axes; maxWidth is derived from the ratio
+            // (max height × ratio) so the browser can never satisfy
+            // the caps by squishing the box out of ratio.
+            maxHeight: "min(480px, 65vh)",
+            maxWidth: `min(100%, calc(min(480px, 65vh) * ${ratio}))`,
             containerType: "size",
             background:
               "linear-gradient(135deg, #1f2937 0%, #0f172a 50%, #111827 100%)",
