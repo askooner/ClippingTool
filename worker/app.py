@@ -272,14 +272,9 @@ def render_clip(clip_id: str) -> dict:
             _ffmpeg_burn_captions(reframed, ass_path, final)
             print(f"[{clip_id}] captions burned")
 
-            # 6. Upload to clips bucket
+            # 6. Upload to clips bucket (TUS resumable for large files)
             storage_path = f"{project['user_id']}/{project['id']}/{clip_id}.mp4"
-            with open(final, "rb") as f:
-                sb.storage.from_("clips").upload(
-                    storage_path,
-                    f.read(),
-                    file_options={"content-type": "video/mp4", "upsert": "true"},
-                )
+            _upload_supabase(sb, "clips", storage_path, final, "video/mp4")
             print(f"[{clip_id}] uploaded to {storage_path}")
 
             # 7. Update clip row
@@ -584,6 +579,116 @@ def _download_from_uploads(sb, ref: str, tmpdir: Path) -> Path:
     return out
 
 
+# ─────────────────────────────────────────────────────────────────────
+# Supabase Storage upload with automatic TUS fallback for large files.
+#
+# Supabase's single-shot POST /object endpoint caps at 50MB on the
+# free tier. For anything bigger we use their TUS resumable endpoint,
+# which chunks the transfer and has no practical size limit.
+# ─────────────────────────────────────────────────────────────────────
+
+_SINGLE_SHOT_MAX = 45 * 1024 * 1024  # 45MB — leave headroom under the 50MB cap
+_TUS_CHUNK = 6 * 1024 * 1024         # 6MB per PATCH
+
+
+def _upload_supabase(
+    sb,
+    bucket: str,
+    storage_path: str,
+    file_path: Path,
+    content_type: str,
+) -> None:
+    size = file_path.stat().st_size
+    size_mb = size / (1024 * 1024)
+
+    if size <= _SINGLE_SHOT_MAX:
+        print(f"[upload] direct · {size_mb:.1f} MB → {bucket}/{storage_path}", flush=True)
+        with open(file_path, "rb") as f:
+            sb.storage.from_(bucket).upload(
+                storage_path,
+                f.read(),
+                file_options={"content-type": content_type, "upsert": "true"},
+            )
+        return
+
+    print(f"[upload] TUS resumable · {size_mb:.1f} MB → {bucket}/{storage_path}", flush=True)
+    _tus_upload(bucket, storage_path, file_path, content_type)
+
+
+def _tus_upload(
+    bucket: str,
+    storage_path: str,
+    file_path: Path,
+    content_type: str,
+) -> None:
+    import base64
+    import httpx
+
+    supabase_url = os.environ["SUPABASE_URL"].strip().rstrip("/")
+    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"].strip()
+    endpoint = f"{supabase_url}/storage/v1/upload/resumable"
+    file_size = file_path.stat().st_size
+
+    # TUS metadata is a comma-separated list of "key <base64(value)>"
+    metadata_pairs = {
+        "bucketName": bucket,
+        "objectName": storage_path,
+        "contentType": content_type,
+        "cacheControl": "3600",
+    }
+    metadata = ",".join(
+        f"{k} {base64.b64encode(v.encode()).decode()}"
+        for k, v in metadata_pairs.items()
+    )
+
+    with httpx.Client(timeout=600.0) as client:
+        # 1. Create the upload
+        create_r = client.post(
+            endpoint,
+            headers={
+                "Authorization": f"Bearer {key}",
+                "apikey": key,
+                "X-Upsert": "true",
+                "Tus-Resumable": "1.0.0",
+                "Upload-Length": str(file_size),
+                "Upload-Metadata": metadata,
+            },
+        )
+        if create_r.status_code not in (200, 201):
+            raise RuntimeError(
+                f"TUS create failed: {create_r.status_code} {create_r.text[:400]}"
+            )
+        upload_url = create_r.headers.get("Location")
+        if not upload_url:
+            raise RuntimeError("TUS create returned no Location header")
+
+        # 2. PATCH the file in chunks
+        offset = 0
+        with open(file_path, "rb") as f:
+            while offset < file_size:
+                chunk = f.read(_TUS_CHUNK)
+                if not chunk:
+                    break
+                r = client.patch(
+                    upload_url,
+                    headers={
+                        "Authorization": f"Bearer {key}",
+                        "apikey": key,
+                        "Tus-Resumable": "1.0.0",
+                        "Upload-Offset": str(offset),
+                        "Content-Type": "application/offset+octet-stream",
+                    },
+                    content=chunk,
+                )
+                if r.status_code not in (200, 204):
+                    raise RuntimeError(
+                        f"TUS PATCH failed at offset {offset}: "
+                        f"{r.status_code} {r.text[:400]}"
+                    )
+                offset += len(chunk)
+        print(f"[tus] uploaded {offset // (1024 * 1024)} MB", flush=True)
+
+
 def _probe_duration(path: Path) -> float:
     result = subprocess.run(
         [
@@ -741,15 +846,14 @@ def _insert_clips(sb, project_id: str, user_id: str, clips: list[dict]) -> None:
 # ffmpeg render pipeline
 # ─────────────────────────────────────────────────────────────────────
 
-# 720p-family output sizes. Instagram/TikTok/YouTube Shorts all downscale
-# to <=720 on the short edge on mobile playback anyway, and Supabase free
-# tier caps single-shot uploads at 50MB — 1080p at CRF 23 blows past that
-# for anything over ~90s. Files render smaller, upload always succeeds.
+# Full 1080p output. Upload path uses TUS resumable when a file
+# exceeds the ~45MB single-shot cap, so file size is no longer a
+# render-quality constraint.
 RATIO_DIMS = {
-    "9:16": (720, 1280),
-    "1:1": (720, 720),
-    "4:5": (720, 900),
-    "16:9": (1280, 720),
+    "9:16": (1080, 1920),
+    "1:1": (1080, 1080),
+    "4:5": (1080, 1350),
+    "16:9": (1920, 1080),
 }
 
 
@@ -797,10 +901,10 @@ def _ffmpeg_burn_captions(src: Path, ass_path: Path, out: Path) -> None:
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             "-i", str(src),
             "-vf", f"ass={escaped}",
-            # crf=26 + 720p keeps a 3-4 min clip comfortably under
-            # Supabase's 50MB single-shot upload cap.
-            "-c:v", "libx264", "-preset", "fast", "-crf", "26",
-            "-c:a", "aac", "-b:a", "128k",
+            # High quality: crf=20 on 1080p is what social platforms
+            # actually want. TUS upload handles the large files.
+            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+            "-c:a", "aac", "-b:a", "192k",
             "-movflags", "+faststart",
             "-y", str(out),
         ],

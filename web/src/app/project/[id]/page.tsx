@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { devSimulateAnalyze, retryAnalyze } from "@/app/actions/projects";
+import { AutoPoller } from "@/components/auto-poller";
 import { AutoTrigger } from "@/components/auto-trigger";
 import { ClipLibrary, type LibraryClip } from "@/components/clip-library";
 import { ClipsPicker, type ClipRow } from "@/components/clips-picker";
@@ -40,6 +41,8 @@ export default async function ProjectPage({
           ← Back to dashboard
         </Link>
       </header>
+
+      <AutoPoller status={project.status} />
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-12">
         <div className="flex items-baseline justify-between">
