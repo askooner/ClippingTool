@@ -180,8 +180,8 @@ def analyze_project(project_id: str) -> dict:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             tmpdir = Path(tmp)
-            source_path = _pull_source_into_storage(sb, project, tmpdir)
-            print(f"[{project_id}] source ready: {source_path.stat().st_size // 1024 // 1024} MB")
+            source_path = _get_analyze_source(sb, project, tmpdir)
+            print(f"[{project_id}] source ready: {source_path.stat().st_size // 1024 // 1024} MB · {source_path.name}")
 
             duration_secs = _probe_duration(source_path)
             print(f"[{project_id}] duration: {duration_secs:.1f}s")
@@ -243,8 +243,6 @@ def render_clip(clip_id: str) -> dict:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             tmpdir = Path(tmp)
-            source = _pull_source_from_storage(sb, project, tmpdir)
-
             aspect = clip.get("aspect_ratio") or "9:16"
             start_s = float(clip["start_seconds"])
             end_s = float(clip["end_seconds"])
@@ -257,10 +255,19 @@ def render_clip(clip_id: str) -> dict:
                     f"Cap is 180s. Re-analyze to get shorter candidates."
                 )
 
-            # 1. Cut the range out of the source
-            cut = tmpdir / "cut.mp4"
-            _ffmpeg_cut(source, start_s, end_s, cut)
-            print(f"[{clip_id}] cut done")
+            source, is_presliced = _get_render_source(
+                sb, project, tmpdir, start_s, end_s
+            )
+
+            if is_presliced:
+                # yt-dlp already trimmed [start, end] with keyframe forcing;
+                # the file's timeline starts at 0.
+                cut = source
+                print(f"[{clip_id}] source presliced by yt-dlp, skipping cut")
+            else:
+                cut = tmpdir / "cut.mp4"
+                _ffmpeg_cut(source, start_s, end_s, cut)
+                print(f"[{clip_id}] cut done")
 
             # 2. Reframe to target aspect ratio
             reframed = tmpdir / "reframed.mp4"
@@ -394,33 +401,81 @@ def _maybe_finalize_project(sb, project_id: str) -> None:
 # reuse by render_clip.
 # ─────────────────────────────────────────────────────────────────────
 
-def _pull_source_into_storage(sb, project: dict, tmpdir: Path) -> Path:
-    """Analyze entrypoint — cache-aware source fetch."""
-    return _pull_source_cached(sb, project, tmpdir)
+def _get_analyze_source(sb, project: dict, tmpdir: Path) -> Path:
+    """Analyze entrypoint. URL projects pull audio-only (m4a) — whisper
+    only needs the audio track, and this drops the analyze download
+    from ~300MB to ~40MB. Upload projects still cache the full video
+    since we already have it in Supabase Storage."""
+    kind = project["source_kind"]
+    if kind == "youtube_url":
+        return _pull_audio_cached_url(project, tmpdir)
+    if kind == "upload":
+        return _pull_source_cached(sb, project, tmpdir)
+    raise RuntimeError(f"Unknown source_kind: {kind}")
 
 
-def _pull_source_from_storage(sb, project: dict, tmpdir: Path) -> Path:
-    """Render entrypoint — same cache-aware fetch. If analyze already
-    cached the source for this project, render skips the download
-    entirely, saving ~200MB of proxy bandwidth per clip."""
-    return _pull_source_cached(sb, project, tmpdir)
+def _get_render_source(
+    sb, project: dict, tmpdir: Path, start_s: float, end_s: float
+) -> tuple[Path, bool]:
+    """Render entrypoint. Returns (path, is_presliced).
+
+    URL projects pull just the [start_s, end_s] window at true 1080p —
+    quality goes UP vs the old 720p-upscaled flow, and bandwidth is
+    only spent on segments the user actually chose to render.
+    Upload projects use the cached full video and let ffmpeg slice it."""
+    kind = project["source_kind"]
+    if kind == "youtube_url":
+        seg = tmpdir / "segment.mp4"
+        _yt_dlp_segment(project["source_ref"], start_s, end_s, seg)
+        return seg, True
+    if kind == "upload":
+        return _pull_source_cached(sb, project, tmpdir), False
+    raise RuntimeError(f"Unknown source_kind: {kind}")
+
+
+def _pull_audio_cached_url(project: dict, tmpdir: Path) -> Path:
+    """Volume-cached audio-only pull for URL analyze."""
+    project_id = project["id"]
+    ref = project["source_ref"]
+    cache_path = Path(CACHE_MOUNT) / "sources" / f"{project_id}.audio.m4a"
+
+    try:
+        source_cache.reload()
+    except Exception as e:
+        print(f"[cache] reload failed (non-fatal): {e}")
+
+    if cache_path.exists() and cache_path.stat().st_size > 0:
+        size_mb = cache_path.stat().st_size / (1024 * 1024)
+        print(f"[cache] AUDIO HIT · {size_mb:.1f} MB", flush=True)
+        local = tmpdir / "source.m4a"
+        shutil.copy(cache_path, local)
+        return local
+
+    print(f"[cache] AUDIO MISS · pulling audio-only for {project_id}", flush=True)
+    local = tmpdir / "source.m4a"
+    _yt_dlp_audio_only(ref, local)
+
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(local, cache_path)
+        source_cache.commit()
+        size_mb = cache_path.stat().st_size / (1024 * 1024)
+        print(f"[cache] AUDIO SAVED · {size_mb:.1f} MB", flush=True)
+    except Exception as e:
+        print(f"[cache] save failed (non-fatal): {e}", flush=True)
+
+    return local
 
 
 def _pull_source_cached(sb, project: dict, tmpdir: Path) -> Path:
-    """Get source video for a project. Tries the persistent Modal Volume
-    cache first; on miss, downloads (from Supabase Storage for uploads or
-    yt-dlp+proxy for URLs) and populates the cache for the next caller."""
+    """Volume-cached full source pull. Only used by upload projects now —
+    URL projects go through audio-only (analyze) and per-segment (render)
+    yt-dlp helpers to save bandwidth and improve quality."""
     project_id = project["id"]
-    kind = project["source_kind"]
     ref = project["source_ref"]
-
-    # Cache path: /cache/sources/{project_id}.{ext}
-    ext = "mp4"
-    if kind == "upload" and "." in ref:
-        ext = ref.rsplit(".", 1)[-1]
+    ext = ref.rsplit(".", 1)[-1] if "." in ref else "mp4"
     cache_path = Path(CACHE_MOUNT) / "sources" / f"{project_id}.{ext}"
 
-    # Refresh view of the volume so we see any writes from a peer container
     try:
         source_cache.reload()
     except Exception as e:
@@ -429,22 +484,13 @@ def _pull_source_cached(sb, project: dict, tmpdir: Path) -> Path:
     if cache_path.exists() and cache_path.stat().st_size > 0:
         size_mb = cache_path.stat().st_size / (1024 * 1024)
         print(f"[cache] HIT · {cache_path.name} · {size_mb:.1f} MB", flush=True)
-        # Copy to tmpdir so downstream ffmpeg has a stable, cleanable path
         local = tmpdir / f"source.{ext}"
         shutil.copy(cache_path, local)
         return local
 
     print(f"[cache] MISS · downloading source for {project_id}", flush=True)
+    local = _download_from_uploads(sb, ref, tmpdir)
 
-    if kind == "upload":
-        local = _download_from_uploads(sb, ref, tmpdir)
-    elif kind == "youtube_url":
-        local = tmpdir / f"source.{ext}"
-        _download_url_to(ref, local)
-    else:
-        raise RuntimeError(f"Unknown source_kind: {kind}")
-
-    # Populate cache for the next render
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(local, cache_path)
@@ -531,6 +577,69 @@ def _yt_dlp_download(url: str, out: Path) -> None:
         raise subprocess.CalledProcessError(
             result.returncode, args, result.stdout, result.stderr
         )
+
+
+_YTDLP_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+)
+
+
+def _yt_dlp_base_args() -> list[str]:
+    return [
+        "yt-dlp",
+        "--extractor-args",
+        "youtube:player_client=default,mweb,web_creator,tv_embedded,ios,web_safari",
+        "--user-agent", _YTDLP_UA,
+        "--remote-components", "ejs:github",
+        "--no-check-certificate",
+        "--retries", "3",
+    ]
+
+
+def _yt_dlp_run(args: list[str], url: str, timeout: int = 600) -> None:
+    """Run yt-dlp with proxy attached (if set) and stderr captured."""
+    proxy = os.environ.get("YT_DLP_PROXY", "").strip()
+    full = list(args)
+    if proxy:
+        full.extend(["--proxy", proxy])
+    full.append(url)
+    result = subprocess.run(full, capture_output=True, text=True, timeout=timeout)
+    if result.returncode != 0:
+        tail = "\n".join(result.stderr.strip().splitlines()[-20:])
+        print(f"[dl] yt-dlp stderr tail:\n{tail}", flush=True)
+        raise subprocess.CalledProcessError(
+            result.returncode, full, result.stdout, result.stderr
+        )
+
+
+def _yt_dlp_audio_only(url: str, out: Path) -> None:
+    """Analyze-time pull: audio-only m4a. ~30-60MB for a 1-hour video vs
+    ~300MB for the full 720p pull — pays for itself in one project."""
+    args = _yt_dlp_base_args() + [
+        "-f", "bestaudio[ext=m4a]/bestaudio",
+        "-o", str(out),
+    ]
+    print(f"[dl] yt-dlp AUDIO-ONLY → {out.name}", flush=True)
+    _yt_dlp_run(args, url)
+
+
+def _yt_dlp_segment(url: str, start_s: float, end_s: float, out: Path) -> None:
+    """Render-time pull: just the [start_s, end_s] window at true 1080p.
+    --force-keyframes-at-cuts re-encodes the boundaries so the resulting
+    mp4 starts exactly at start_s (relative time 0). Downstream code can
+    treat it as an already-cut segment."""
+    section = f"*{start_s:.2f}-{end_s:.2f}"
+    args = _yt_dlp_base_args() + [
+        "--download-sections", section,
+        "--force-keyframes-at-cuts",
+        "-f",
+        "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+        "--merge-output-format", "mp4",
+        "-o", str(out),
+    ]
+    print(f"[dl] yt-dlp SEGMENT {section} → {out.name}", flush=True)
+    _yt_dlp_run(args, url)
 
 
 def _cobalt_download(url: str, out: Path) -> None:
