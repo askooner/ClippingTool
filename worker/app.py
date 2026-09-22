@@ -912,10 +912,11 @@ def _ffmpeg_burn_captions(src: Path, ass_path: Path, out: Path) -> None:
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             "-i", str(src),
             "-vf", f"ass={escaped}",
-            # High quality: crf=20 on 1080p is what social platforms
-            # actually want. TUS upload handles the large files.
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-            "-c:a", "aac", "-b:a", "192k",
+            # crf=22 at 1080p is visually indistinguishable from crf=20
+            # on mobile / social feeds but ~30% smaller — keeps 60-90s
+            # clips comfortably under any per-file bucket cap.
+            "-c:v", "libx264", "-preset", "medium", "-crf", "22",
+            "-c:a", "aac", "-b:a", "160k",
             "-movflags", "+faststart",
             "-y", str(out),
         ],
