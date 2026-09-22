@@ -145,14 +145,21 @@ export async function startRender(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Not authenticated." };
 
-  const { data: selected } = await supabase
+  // Only pick up clips that are selected AND not already rendered.
+  // A user coming back to a done project can tick more candidates
+  // and hit render — we must not clobber the already-shipped ones.
+  const { data: toRender } = await supabase
     .from("clips")
     .select("id")
     .eq("project_id", projectId)
-    .eq("selected", true);
+    .eq("selected", true)
+    .in("render_status", ["pending", "failed"]);
 
-  if (!selected || selected.length === 0) {
-    return { ok: false, error: "No clips selected." };
+  if (!toRender || toRender.length === 0) {
+    return {
+      ok: false,
+      error: "Nothing new to render — everything selected is already done.",
+    };
   }
 
   const admin = createAdminClient();
@@ -162,15 +169,15 @@ export async function startRender(
     .update({ status: "rendering", updated_at: new Date().toISOString() })
     .eq("id", projectId);
 
-  const clipUpdate: Record<string, unknown> = { render_status: "pending" };
+  const clipUpdate: Record<string, unknown> = {
+    render_status: "pending",
+    error_message: null,
+  };
   if (style?.aspect_ratio) clipUpdate.aspect_ratio = style.aspect_ratio;
   if (style?.caption_style) clipUpdate.caption_style = style.caption_style;
 
-  await admin
-    .from("clips")
-    .update(clipUpdate)
-    .eq("project_id", projectId)
-    .eq("selected", true);
+  const clipIds = toRender.map((c) => c.id);
+  await admin.from("clips").update(clipUpdate).in("id", clipIds);
 
   const result = await callModal(
     env.modal.renderUrl,
@@ -183,7 +190,7 @@ export async function startRender(
   }
 
   revalidatePath(`/project/${projectId}`);
-  return { ok: true, count: selected.length };
+  return { ok: true, count: toRender.length };
 }
 
 export async function toggleClipSelected(

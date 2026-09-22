@@ -4,8 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { devSimulateAnalyze, retryAnalyze } from "@/app/actions/projects";
 import { AutoPoller } from "@/components/auto-poller";
 import { AutoTrigger } from "@/components/auto-trigger";
-import { ClipLibrary, type LibraryClip } from "@/components/clip-library";
-import { ClipsPicker, type ClipRow } from "@/components/clips-picker";
+import { ClipsBoard, type BoardClip } from "@/components/clips-board";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function ProjectPage({
@@ -63,12 +62,11 @@ export default async function ProjectPage({
               status={project.status}
               modalJobId={project.modal_job_id ?? null}
             />
-          ) : project.status === "awaiting_selection" ? (
-            <SelectionView projectId={project.id} />
           ) : project.status === "rendering" ? (
             <RenderingView projectId={project.id} />
-          ) : project.status === "done" ? (
-            <DoneView projectId={project.id} />
+          ) : project.status === "awaiting_selection" ||
+            project.status === "done" ? (
+            <BoardView projectId={project.id} />
           ) : (
             <FailedView message={project.error_message} />
           )}
@@ -165,12 +163,12 @@ function ProcessingView({
   );
 }
 
-async function SelectionView({ projectId }: { projectId: string }) {
+async function BoardView({ projectId }: { projectId: string }) {
   const supabase = await createClient();
   const { data: clips } = await supabase
     .from("clips")
     .select(
-      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, pull_quote, selected, caption_x, caption_instagram, caption_youtube, caption_linkedin",
+      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, pull_quote, selected, aspect_ratio, render_status, error_message, caption_x, caption_instagram, caption_youtube, caption_linkedin",
     )
     .eq("project_id", projectId)
     .order("candidate_index");
@@ -183,17 +181,7 @@ async function SelectionView({ projectId }: { projectId: string }) {
     );
   }
 
-  return (
-    <div>
-      <h2 className="text-xl font-semibold">{clips.length} clip candidates</h2>
-      <p className="mt-1 text-sm text-zinc-400">
-        Tick the ones you want to ship. Then hit render.
-      </p>
-      <div className="mt-6">
-        <ClipsPicker clips={clips as ClipRow[]} projectId={projectId} />
-      </div>
-    </div>
-  );
+  return <ClipsBoard clips={clips as BoardClip[]} projectId={projectId} />;
 }
 
 async function RenderingView({ projectId }: { projectId: string }) {
@@ -226,44 +214,6 @@ async function RenderingView({ projectId }: { projectId: string }) {
         Each clip takes about 1-2 minutes. This page auto-refreshes when done —
         or you can refresh manually.
       </p>
-    </div>
-  );
-}
-
-async function DoneView({ projectId }: { projectId: string }) {
-  const supabase = await createClient();
-  const { data: clips } = await supabase
-    .from("clips")
-    .select(
-      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, aspect_ratio, render_status, caption_x, error_message",
-    )
-    .eq("project_id", projectId)
-    .eq("selected", true)
-    .order("candidate_index");
-
-  if (!clips || clips.length === 0) {
-    return (
-      <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8 text-center text-zinc-400">
-        No clips.
-      </div>
-    );
-  }
-
-  const ready = clips.filter((c) => c.render_status === "done").length;
-  const failed = clips.filter((c) => c.render_status === "failed").length;
-
-  return (
-    <div>
-      <h2 className="text-xl font-semibold">
-        {ready} clip{ready === 1 ? "" : "s"} ready to ship
-      </h2>
-      <p className="mt-1 text-sm text-zinc-400">
-        Download each MP4 and grab the caption text.
-        {failed > 0 ? ` (${failed} failed to render.)` : ""}
-      </p>
-      <div className="mt-6">
-        <ClipLibrary clips={clips as LibraryClip[]} />
-      </div>
     </div>
   );
 }
