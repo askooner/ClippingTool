@@ -28,7 +28,9 @@ Output ONLY the JSON array. No preamble, no commentary, no markdown fences. Star
 
 ## CLIP RUBRIC
 
-Include every passage that satisfies these criteria. No cap on clip count. No duration cap or floor — a 20-second insight is fine if the point lands; a 12-minute story is fine if the arc holds.
+Include every passage that satisfies these criteria. No cap on clip count.
+
+**Duration bounds (hard):** each clip must be between 20 and 120 seconds. Aim for 30-90s — that's the sweet spot for Reels / Shorts / TikTok / X-native video. A clip longer than 120s is out of scope; if a good arc is longer than that, pick the tightest 60-90s window inside it that still lands a takeaway, or skip it.
 
 A clip-worthy passage hits MOST of:
 

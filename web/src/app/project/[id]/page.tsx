@@ -235,7 +235,7 @@ async function DoneView({ projectId }: { projectId: string }) {
   const { data: clips } = await supabase
     .from("clips")
     .select(
-      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, aspect_ratio, render_status, caption_x",
+      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, aspect_ratio, render_status, caption_x, error_message",
     )
     .eq("project_id", projectId)
     .eq("selected", true)

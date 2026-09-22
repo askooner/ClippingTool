@@ -14,6 +14,7 @@ export type LibraryClip = {
   aspect_ratio: string | null;
   render_status: string;
   caption_x: string | null;
+  error_message: string | null;
 };
 
 export function ClipLibrary({ clips }: { clips: LibraryClip[] }) {
@@ -118,6 +119,17 @@ function ClipRow({ clip }: { clip: LibraryClip }) {
           )}
         </div>
       </div>
+
+      {failed && clip.error_message ? (
+        <details className="mt-3 rounded border border-red-900/60 bg-red-950/20 p-3 text-xs">
+          <summary className="cursor-pointer text-red-300">
+            Show why it failed
+          </summary>
+          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-red-200/90">
+            {clip.error_message}
+          </pre>
+        </details>
+      ) : null}
     </div>
   );
 }

@@ -248,6 +248,14 @@ def render_clip(clip_id: str) -> dict:
             aspect = clip.get("aspect_ratio") or "9:16"
             start_s = float(clip["start_seconds"])
             end_s = float(clip["end_seconds"])
+            duration_s = end_s - start_s
+            # Hard cap: anything above this is short-form-out-of-scope
+            # and reliably blows disk / upload on a T4 container.
+            if duration_s > 180:
+                raise RuntimeError(
+                    f"Clip too long for short-form render: {duration_s:.0f}s. "
+                    f"Cap is 180s. Re-analyze to get shorter candidates."
+                )
 
             # 1. Cut the range out of the source
             cut = tmpdir / "cut.mp4"
@@ -304,7 +312,10 @@ def render_clip(clip_id: str) -> dict:
         if current and current.get("render_status") == "done":
             print(f"[{clip_id}] peer render already succeeded — not overwriting")
         else:
-            sb.table("clips").update({"render_status": "failed"}).eq("id", clip_id).execute()
+            sb.table("clips").update({
+                "render_status": "failed",
+                "error_message": err[:2000],
+            }).eq("id", clip_id).execute()
         _maybe_finalize_project(sb, project["id"])
         return {"clip_id": clip_id, "error": err}
 
