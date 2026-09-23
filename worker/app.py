@@ -1083,11 +1083,20 @@ def _build_ass(
     fontname = _FONT_MAP.get(font_key, "Anton")
     is_bold = 1 if font_key in ("anton", "inter", "sans-bold") else 0
 
-    # Size preset → multiplier
-    size_preset = (style.get("size") or "medium").lower()
-    size_multiplier = {"small": 0.7, "medium": 1.0, "large": 1.35}.get(size_preset, 1.0)
-    base_size = int(play_h / 22) if play_h >= play_w else int(play_w / 24)
-    fontsize = int(base_size * size_multiplier)
+    # Font size: prefer explicit px @ 1080 reference; fall back to the
+    # old S/M/L strings for projects rendered before we exposed pixels.
+    # Presets bumped to match modern TikTok/Reels burn: the old "medium"
+    # (~87px on 1920) was visibly small even on laptop.
+    ref_h = 1920 if play_h >= play_w else 1080
+    if "size_px" in style and style["size_px"] is not None:
+        px_at_ref = int(style["size_px"])
+    else:
+        size_preset = (style.get("size") or "medium").lower()
+        px_at_ref = {"small": 90, "medium": 120, "large": 160}.get(
+            size_preset, 120
+        )
+    px_at_ref = max(40, min(320, px_at_ref))
+    fontsize = int(px_at_ref * (play_h / ref_h))
 
     # Colors
     primary = _hex_to_ass(style.get("color_text"), "&H00FFFFFF")

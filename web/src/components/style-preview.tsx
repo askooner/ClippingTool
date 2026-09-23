@@ -23,12 +23,10 @@ const FONT_TO_CSS: Record<CaptionStyle["font"], string> = {
   sans: "system-ui, -apple-system, sans-serif",
 };
 
-// Same relative jump between S/M/L as the worker uses.
-const SIZE_TO_VH: Record<CaptionStyle["size"], number> = {
-  small: 5.5,
-  medium: 7.5,
-  large: 9.5,
-};
+// Worker uses size_px @ 1080-tall reference. The preview frame is a
+// container-query context, so cqh (% of frame height) maps 1:1 to
+// what libass will burn: (size_px / 1920) * 100 for portrait,
+// (size_px / 1080) * 100 for landscape.
 
 const SAMPLE = "This is what your captions will look like on the clip.";
 
@@ -114,7 +112,9 @@ export function StylePreview({ style }: { style: RenderStyle }) {
               className="text-center leading-[1.05]"
               style={{
                 fontFamily: FONT_TO_CSS[cs.font],
-                fontSize: `${SIZE_TO_VH[cs.size]}cqh`,
+                fontSize: `${
+                  (cs.size_px / (ratio < 1 ? 1920 : 1080)) * 100
+                }cqh`,
                 color: cs.color_text,
                 fontWeight,
                 letterSpacing,
@@ -135,7 +135,7 @@ export function StylePreview({ style }: { style: RenderStyle }) {
       </div>
 
       <p className="mt-3 text-center text-[11px] text-zinc-500">
-        {style.aspect_ratio} · {cs.font} · {cs.size} · {cs.words_per_chunk}{" "}
+        {style.aspect_ratio} · {cs.font} · {cs.size_px}px · {cs.words_per_chunk}{" "}
         word{cs.words_per_chunk === 1 ? "" : "s"} at a time
       </p>
     </div>

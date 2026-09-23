@@ -4,12 +4,19 @@ import { useState } from "react";
 
 export type CaptionStyle = {
   font: "anton" | "inter" | "sans" | "sans-bold";
-  size: "small" | "medium" | "large";
+  size_px: number; // pixels at a 1080-tall (portrait) or 1080-wide (landscape) reference frame
   color_text: string;
   color_outline: string;
   position: "top" | "middle" | "bottom";
   words_per_chunk: number;
 };
+
+export const SIZE_PRESETS = [
+  { value: 90, label: "S" },
+  { value: 120, label: "M" },
+  { value: 160, label: "L" },
+  { value: 200, label: "XL" },
+];
 
 export type RenderStyle = {
   aspect_ratio: "9:16" | "16:9" | "1:1" | "4:5";
@@ -20,7 +27,7 @@ const DEFAULT_STYLE: RenderStyle = {
   aspect_ratio: "9:16",
   caption_style: {
     font: "anton",
-    size: "medium",
+    size_px: 120,
     color_text: "#FFFFFF",
     color_outline: "#000000",
     position: "bottom",
@@ -46,11 +53,6 @@ const FONT_OPTIONS: Array<{ value: CaptionStyle["font"]; label: string }> = [
   { value: "sans", label: "Sans (light)" },
 ];
 
-const SIZE_OPTIONS: Array<{ value: CaptionStyle["size"]; label: string }> = [
-  { value: "small", label: "S" },
-  { value: "medium", label: "M" },
-  { value: "large", label: "L" },
-];
 
 const POSITION_OPTIONS: Array<{ value: CaptionStyle["position"]; label: string }> = [
   { value: "top", label: "Top" },
@@ -107,13 +109,40 @@ export function StylePanel({
         </select>
       </Row>
 
-      <Row label="Size">
-        <Chips
-          value={cs.size}
-          options={SIZE_OPTIONS}
-          onChange={(v) => setCaption({ size: v })}
-          disabled={disabled}
-        />
+      <Row label="Size" hint="Pixels at 1080p reference — scales to any aspect">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {SIZE_PRESETS.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              onClick={() => setCaption({ size_px: p.value })}
+              disabled={disabled}
+              className={`rounded px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+                cs.size_px === p.value
+                  ? "bg-indigo-500 text-white"
+                  : "border border-zinc-700 text-zinc-300 hover:border-zinc-500"
+              }`}
+            >
+              {p.label} · {p.value}
+            </button>
+          ))}
+          <input
+            type="number"
+            min={40}
+            max={320}
+            step={2}
+            value={cs.size_px}
+            onChange={(e) => {
+              const n = parseInt(e.target.value || "0", 10);
+              if (!Number.isFinite(n)) return;
+              setCaption({ size_px: Math.max(40, Math.min(320, n)) });
+            }}
+            disabled={disabled}
+            className="w-20 rounded border border-zinc-700 bg-black px-2 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none disabled:opacity-50"
+            title="Custom pixel size (40–320)"
+          />
+          <span className="text-[10px] text-zinc-500">px</span>
+        </div>
       </Row>
 
       <Row label="Position">
