@@ -19,6 +19,7 @@ export type BoardClip = {
   end_seconds: number;
   speaker_label: string | null;
   transcript_excerpt: string | null;
+  transcript_raw: string | null;
   pull_quote: string | null;
   selected: boolean;
   aspect_ratio: string | null;
@@ -253,6 +254,11 @@ function RenderedClipCard({
               onChange={onCaptionChange}
             />
           </div>
+
+          <FidelityPanel
+            pullQuote={clip.pull_quote}
+            rawTranscript={clip.transcript_raw}
+          />
         </div>
       </div>
     </div>
@@ -337,6 +343,11 @@ function CandidateRow({
             </div>
           ) : null}
 
+          <FidelityPanel
+            pullQuote={clip.pull_quote}
+            rawTranscript={clip.transcript_raw}
+          />
+
           {failed && clip.error_message ? (
             <details className="mt-3 rounded border border-red-900/60 bg-red-950/20 p-2 text-xs">
               <summary className="cursor-pointer text-red-300">
@@ -349,6 +360,64 @@ function CandidateRow({
           ) : null}
         </div>
       </div>
+    </div>
+  );
+}
+
+function normalizeForMatch(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^\w\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function FidelityPanel({
+  pullQuote,
+  rawTranscript,
+}: {
+  pullQuote: string | null;
+  rawTranscript: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!rawTranscript) return null;
+
+  const pq = (pullQuote || "").trim();
+  const rawN = normalizeForMatch(rawTranscript);
+  const pqN = normalizeForMatch(pq).slice(0, 80);
+  const matched = pq ? (pqN ? rawN.includes(pqN) : true) : true;
+
+  return (
+    <div
+      className={`mt-4 rounded-md border text-xs ${
+        matched
+          ? "border-zinc-800 bg-zinc-950"
+          : "border-amber-800/70 bg-amber-950/20"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
+      >
+        <span
+          className={
+            matched ? "text-zinc-400" : "font-medium text-amber-300"
+          }
+        >
+          {matched
+            ? "Actual transcript matches caption"
+            : "⚠ Caption may not match audio — verify below"}
+        </span>
+        <span className="text-zinc-500">
+          {open ? "Hide" : "Show"} raw transcript
+        </span>
+      </button>
+      {open ? (
+        <div className="border-t border-zinc-800 px-3 py-3">
+          <p className="whitespace-pre-wrap text-zinc-300">{rawTranscript}</p>
+        </div>
+      ) : null}
     </div>
   );
 }

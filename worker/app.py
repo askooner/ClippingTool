@@ -186,14 +186,14 @@ def analyze_project(project_id: str) -> dict:
             duration_secs = _probe_duration(source_path)
             print(f"[{project_id}] duration: {duration_secs:.1f}s")
 
-            transcript = _transcribe_full(source_path, tmpdir)
-            print(f"[{project_id}] transcript: {len(transcript)} chars")
+            transcript, segments = _transcribe_full(source_path, tmpdir)
+            print(f"[{project_id}] transcript: {len(transcript)} chars · {len(segments)} segments")
 
             speakers_note = _format_speakers(project.get("speakers"))
             clips = _call_claude(transcript, speakers_note)
             print(f"[{project_id}] Claude returned {len(clips)} candidates")
 
-            _insert_clips(sb, project_id, user_id, clips)
+            _insert_clips(sb, project_id, user_id, clips, segments)
             sb.table("projects").update({
                 "status": "awaiting_selection",
                 "duration_secs": int(duration_secs),
@@ -824,9 +824,13 @@ def _probe_duration(path: Path) -> float:
 # Whisper
 # ─────────────────────────────────────────────────────────────────────
 
-def _transcribe_full(source: Path, tmpdir: Path) -> str:
-    """Whole-video transcript formatted as `[M:SS - M:SS] text` blocks
-    for Claude to reason over."""
+def _transcribe_full(
+    source: Path, tmpdir: Path
+) -> tuple[str, list[dict]]:
+    """Whole-video transcript. Returns:
+       - a `[M:SS - M:SS] text` string for Claude to reason over
+       - a list of {start, end, text} segments so callers can slice
+         out the raw transcript for any [t_start, t_end] window."""
     from faster_whisper import WhisperModel
 
     wav = tmpdir / "full.wav"
@@ -847,14 +851,33 @@ def _transcribe_full(source: Path, tmpdir: Path) -> str:
         vad_parameters={"min_silence_duration_ms": 500},
     )
 
-    lines = []
+    seg_list: list[dict] = []
+    lines: list[str] = []
     for seg in segments:
-        start = _fmt_mmss(seg.start)
-        end = _fmt_mmss(seg.end)
         text = seg.text.strip()
-        if text:
-            lines.append(f"[{start} - {end}] {text}")
-    return "\n".join(lines)
+        if not text:
+            continue
+        seg_list.append({
+            "start": float(seg.start),
+            "end": float(seg.end),
+            "text": text,
+        })
+        lines.append(f"[{_fmt_mmss(seg.start)} - {_fmt_mmss(seg.end)}] {text}")
+    return "\n".join(lines), seg_list
+
+
+def _slice_raw_transcript(
+    segments: list[dict], start_s: float, end_s: float
+) -> str:
+    """Concatenate whisper segments whose midpoint falls inside
+    [start_s, end_s]. Midpoint is more forgiving than strict overlap:
+    a segment that mostly happens inside the clip counts as inside."""
+    picked = []
+    for s in segments:
+        mid = (s["start"] + s["end"]) / 2
+        if start_s <= mid <= end_s:
+            picked.append(s["text"])
+    return " ".join(picked).strip()
 
 
 def _transcribe_words(video_path: Path, tmpdir: Path) -> list[dict]:
@@ -941,25 +964,61 @@ def _parse_clip_json(raw: str) -> list[dict]:
     return clips
 
 
-def _insert_clips(sb, project_id: str, user_id: str, clips: list[dict]) -> None:
+def _insert_clips(
+    sb,
+    project_id: str,
+    user_id: str,
+    clips: list[dict],
+    segments: list[dict],
+) -> None:
     rows = []
     for i, c in enumerate(clips, start=1):
+        start_s = float(c.get("start_seconds", 0))
+        end_s = float(c.get("end_seconds", 0))
+        raw = _slice_raw_transcript(segments, start_s, end_s)
+
+        # Fidelity check: log when Claude's pull_quote doesn't appear in
+        # the actual whisper transcript for this range. Big signal that
+        # the caption may have been fabricated.
+        pq = (c.get("pull_quote") or "").strip()
+        if pq and raw:
+            pq_key = _normalize_for_match(pq)[:80]
+            raw_key = _normalize_for_match(raw)
+            if pq_key and pq_key not in raw_key:
+                print(
+                    f"[fidelity] clip #{i} pull_quote NOT in raw transcript "
+                    f"({start_s:.1f}-{end_s:.1f}s). "
+                    f"Quote: {pq[:120]!r}",
+                    flush=True,
+                )
+
         rows.append({
             "project_id": project_id,
             "user_id": user_id,
             "candidate_index": i,
             "title": str(c.get("title", f"Clip {i}"))[:200],
-            "start_seconds": float(c.get("start_seconds", 0)),
-            "end_seconds": float(c.get("end_seconds", 0)),
+            "start_seconds": start_s,
+            "end_seconds": end_s,
             "speaker_label": (c.get("speaker") or None),
             "transcript_excerpt": c.get("transcript_excerpt") or None,
             "pull_quote": c.get("pull_quote") or None,
             "caption_x": c.get("caption_x") or None,
+            "transcript_raw": raw or None,
             "aspect_ratio": "9:16",
         })
     if not rows:
         return
     sb.table("clips").insert(rows).execute()
+
+
+def _normalize_for_match(s: str) -> str:
+    """Lowercase, strip punctuation and collapse whitespace so
+    "It's like a text box" ~= "its like a text box"."""
+    import re
+    s = s.lower()
+    s = re.sub(r"[^\w\s]", " ", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip()
 
 
 # ─────────────────────────────────────────────────────────────────────

@@ -50,9 +50,16 @@ Reject sponsor reads, host-only banter, repeated material, and passages whose po
 - `end_seconds`: where the speaker lands the takeaway. Stop before the next topic begins.
 - Round to the second.
 
-## CONTENT FIDELITY (critical)
+## CONTENT FIDELITY (critical — treat this as a hard rule, not a preference)
 
-Only synthesise information explicitly present in the transcript. Never add external context, biography, or commentary from outside the speaker's words. If you don't know whether something is true, leave it out.
+Every claim in every field must be traceable to the specific transcript passage inside the clip's [start_seconds, end_seconds] range. Concretely:
+
+- `pull_quote` MUST be a substring of the transcript inside the clip's time range. Copy the words verbatim, keep original punctuation. If no single passage inside the range is quote-worthy, DO NOT INCLUDE THE CLIP.
+- Every direct quote inside `caption_x` (any text between double quotes) MUST be verbatim from inside the clip's time range. No paraphrases inside quotation marks.
+- Do not import knowledge from outside the transcript. If a famous story vaguely matches (e.g. a well-known founder anecdote you've seen elsewhere), and the transcript doesn't state it, do not write it. The tool renders EXACTLY the seconds you specify, so a caption about content that isn't in those seconds produces a broken clip a user has to throw away.
+- If you cannot find enough substance in the transcript to fill the caption structure below, RETURN FEWER CLIPS. Empty output is fine. Fabricated output is not.
+
+Every clip you output is a claim that both the timestamps and the caption are grounded in the transcript. Do not make claims you can't back up.
 
 ## CAPTION (caption_x) STRUCTURE
 
