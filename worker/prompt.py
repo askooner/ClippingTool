@@ -50,16 +50,14 @@ Reject sponsor reads, host-only banter, repeated material, and passages whose po
 - `end_seconds`: where the speaker lands the takeaway. Stop before the next topic begins.
 - Round to the second.
 
-## CONTENT FIDELITY (critical — treat this as a hard rule, not a preference)
+## CONTENT FIDELITY (critical)
 
-Every claim in every field must be traceable to the specific transcript passage inside the clip's [start_seconds, end_seconds] range. Concretely:
+Every clip you output is a claim that the caption reflects what the speaker actually said between `start_seconds` and `end_seconds`. The tool renders exactly those seconds — if the caption discusses content outside that window, the user gets a broken clip. Concretely:
 
-- `pull_quote` MUST be a substring of the transcript inside the clip's time range. Copy the words verbatim, keep original punctuation. If no single passage inside the range is quote-worthy, DO NOT INCLUDE THE CLIP.
-- Every direct quote inside `caption_x` (any text between double quotes) MUST be verbatim from inside the clip's time range. No paraphrases inside quotation marks.
-- Do not import knowledge from outside the transcript. If a famous story vaguely matches (e.g. a well-known founder anecdote you've seen elsewhere), and the transcript doesn't state it, do not write it. The tool renders EXACTLY the seconds you specify, so a caption about content that isn't in those seconds produces a broken clip a user has to throw away.
-- If you cannot find enough substance in the transcript to fill the caption structure below, RETURN FEWER CLIPS. Empty output is fine. Fabricated output is not.
-
-Every clip you output is a claim that both the timestamps and the caption are grounded in the transcript. Do not make claims you can't back up.
+- `pull_quote` must come from inside the clip's time range. Copy the wording as it appears in the transcript (small transcription artefacts like punctuation are fine to smooth). Pick the single most quotable line — don't paraphrase and put paraphrase in quotes.
+- Any text inside `"double quotes"` in `caption_x` must be words the speaker actually said inside the clip's time range. Use single quotes or no quotes for your own framing sentences.
+- Only synthesise information present in the transcript. If a famous story pattern vaguely resembles the passage (e.g. a well-known founder anecdote you've seen elsewhere), and the transcript doesn't itself say it, treat that story as off-limits — go by the transcript, not by pattern-match.
+- Prefer returning fewer clips over unreliable ones. If a candidate passage doesn't clearly land a takeaway inside the range, skip it — but keep looking through the rest of the transcript. Long podcasts almost always contain multiple clip-worthy moments; don't stop at the first hesitation.
 
 ## CAPTION (caption_x) STRUCTURE
 
