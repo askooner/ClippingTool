@@ -233,6 +233,64 @@ export async function getClipDownloadUrl(clipId: string): Promise<string | null>
 }
 
 /**
+ * Batch-mint signed URLs for every rendered clip in a project so the
+ * page can embed inline <video> players without a click-per-clip
+ * round-trip. Filters silently on missing paths / auth.
+ */
+export async function getSignedUrlsForProject(
+  projectId: string,
+): Promise<Record<string, string>> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return {};
+
+  const { data: rows } = await supabase
+    .from("clips")
+    .select("id, clip_storage_path")
+    .eq("project_id", projectId)
+    .eq("render_status", "done");
+
+  const out: Record<string, string> = {};
+  if (!rows) return out;
+
+  await Promise.all(
+    rows.map(async (r) => {
+      if (!r.clip_storage_path) return;
+      const { data } = await supabase.storage
+        .from("clips")
+        .createSignedUrl(r.clip_storage_path, 60 * 60);
+      if (data?.signedUrl) out[r.id] = data.signedUrl;
+    }),
+  );
+  return out;
+}
+
+/**
+ * Save a hand-edited caption back to the clip. Only the X caption is
+ * user-editable today — the other platforms are wired but not exposed
+ * in the UI yet.
+ */
+export async function updateClipCaption(
+  clipId: string,
+  captionX: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const { error } = await supabase
+    .from("clips")
+    .update({ caption_x: captionX })
+    .eq("id", clipId);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+/**
  * DEV-ONLY: fake analyze — writes 5 hardcoded candidates so the picker
  * UI can be tested without running the Modal worker.
  */

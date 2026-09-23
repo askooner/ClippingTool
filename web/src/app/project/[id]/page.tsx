@@ -1,7 +1,11 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import { devSimulateAnalyze, retryAnalyze } from "@/app/actions/projects";
+import {
+  devSimulateAnalyze,
+  getSignedUrlsForProject,
+  retryAnalyze,
+} from "@/app/actions/projects";
 import { AutoPoller } from "@/components/auto-poller";
 import { AutoTrigger } from "@/components/auto-trigger";
 import { ClipsBoard, type BoardClip } from "@/components/clips-board";
@@ -181,7 +185,15 @@ async function BoardView({ projectId }: { projectId: string }) {
     );
   }
 
-  return <ClipsBoard clips={clips as BoardClip[]} projectId={projectId} />;
+  const signedUrls = await getSignedUrlsForProject(projectId);
+
+  return (
+    <ClipsBoard
+      clips={clips as BoardClip[]}
+      projectId={projectId}
+      signedUrls={signedUrls}
+    />
+  );
 }
 
 async function RenderingView({ projectId }: { projectId: string }) {

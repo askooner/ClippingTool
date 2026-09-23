@@ -1,12 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 
 import {
-  getClipDownloadUrl,
   startRender,
   toggleClipSelected,
+  updateClipCaption,
 } from "@/app/actions/projects";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
 import { StylePreview } from "@/components/style-preview";
@@ -30,18 +30,14 @@ export type BoardClip = {
   caption_linkedin: string | null;
 };
 
-/**
- * Single view for a project that has clip candidates. Shows already-
- * rendered clips at the top (with download/caption widgets) and
- * unrendered candidates below with picker checkboxes + a style panel.
- * The user can come back to a project any time and render more.
- */
 export function ClipsBoard({
   clips: initialClips,
   projectId,
+  signedUrls,
 }: {
   clips: BoardClip[];
   projectId: string;
+  signedUrls: Record<string, string>;
 }) {
   const router = useRouter();
   const [clips, setClips] = useState(initialClips);
@@ -61,6 +57,12 @@ export function ClipsBoard({
     startTransition(async () => {
       await toggleClipSelected(clipId, next);
     });
+  }
+
+  function updateCaption(clipId: string, captionX: string) {
+    setClips((prev) =>
+      prev.map((c) => (c.id === clipId ? { ...c, caption_x: captionX } : c)),
+    );
   }
 
   function selectAllCandidates() {
@@ -92,7 +94,7 @@ export function ClipsBoard({
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-8">
       {rendered.length > 0 ? (
         <section>
           <div className="flex items-baseline justify-between">
@@ -100,12 +102,17 @@ export function ClipsBoard({
               {rendered.length} clip{rendered.length === 1 ? "" : "s"} ready to ship
             </h2>
             <span className="text-xs text-zinc-500">
-              Download each MP4 and grab its caption.
+              Preview, tweak the caption, download.
             </span>
           </div>
-          <div className="mt-4 grid gap-3">
+          <div className="mt-4 grid gap-6">
             {rendered.map((c) => (
-              <RenderedRow key={c.id} clip={c} />
+              <RenderedClipCard
+                key={c.id}
+                clip={c}
+                videoUrl={signedUrls[c.id]}
+                onCaptionChange={(cap) => updateCaption(c.id, cap)}
+              />
             ))}
           </div>
         </section>
@@ -138,6 +145,7 @@ export function ClipsBoard({
                 key={c.id}
                 clip={c}
                 onToggle={(next) => toggle(c.id, next)}
+                onCaptionChange={(cap) => updateCaption(c.id, cap)}
                 disabled={rendering}
               />
             ))}
@@ -178,16 +186,91 @@ export function ClipsBoard({
   );
 }
 
+function RenderedClipCard({
+  clip,
+  videoUrl,
+  onCaptionChange,
+}: {
+  clip: BoardClip;
+  videoUrl: string | undefined;
+  onCaptionChange: (nextCaption: string) => void;
+}) {
+  const duration = clip.end_seconds - clip.start_seconds;
+  return (
+    <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
+      <div className="grid gap-0 md:grid-cols-[minmax(260px,340px)_1fr]">
+        <div className="bg-black">
+          {videoUrl ? (
+            <video
+              src={videoUrl}
+              controls
+              playsInline
+              preload="metadata"
+              className="block h-full max-h-[520px] w-full object-contain"
+            />
+          ) : (
+            <div className="flex aspect-[9/16] items-center justify-center text-xs text-zinc-500">
+              Preview unavailable — reload the page.
+            </div>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-col p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+                <span className="font-mono">
+                  {formatTime(clip.start_seconds)} – {formatTime(clip.end_seconds)}
+                </span>
+                <span>·</span>
+                <span>{formatDuration(duration)}</span>
+                {clip.aspect_ratio ? (
+                  <>
+                    <span>·</span>
+                    <span>{clip.aspect_ratio}</span>
+                  </>
+                ) : null}
+                {clip.speaker_label ? (
+                  <>
+                    <span>·</span>
+                    <span>{clip.speaker_label}</span>
+                  </>
+                ) : null}
+              </div>
+              <h3 className="mt-1 truncate text-base font-semibold text-white">
+                {clip.candidate_index}. {clip.title}
+              </h3>
+            </div>
+            <ForceDownloadButton
+              videoUrl={videoUrl}
+              filename={buildFilename(clip)}
+            />
+          </div>
+
+          <div className="mt-4 flex-1">
+            <CaptionEditor
+              clipId={clip.id}
+              initial={clip.caption_x ?? ""}
+              onChange={onCaptionChange}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CandidateRow({
   clip,
   onToggle,
+  onCaptionChange,
   disabled,
 }: {
   clip: BoardClip;
   onToggle: (next: boolean) => void;
+  onCaptionChange: (nextCaption: string) => void;
   disabled: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [showCaption, setShowCaption] = useState(false);
   const duration = clip.end_seconds - clip.start_seconds;
   const failed = clip.render_status === "failed";
 
@@ -205,8 +288,8 @@ function CandidateRow({
           disabled={disabled}
           className="mt-1 h-5 w-5 cursor-pointer accent-indigo-500 disabled:opacity-50"
         />
-        <div className="flex-1">
-          <div className="flex items-center gap-2 text-sm text-zinc-400">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-400">
             <span className="font-mono">
               {formatTime(clip.start_seconds)} – {formatTime(clip.end_seconds)}
             </span>
@@ -236,20 +319,21 @@ function CandidateRow({
             <p className="mt-3 text-sm text-zinc-400">{clip.transcript_excerpt}</p>
           ) : null}
 
-          {clip.caption_x ? (
-            <button
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              className="mt-3 text-xs text-zinc-500 hover:text-zinc-300"
-            >
-              {expanded ? "Hide caption" : "Show caption"}
-            </button>
-          ) : null}
-          {expanded && clip.caption_x ? (
-            <div className="mt-3 rounded border border-zinc-800 bg-black p-3">
-              <p className="whitespace-pre-line text-sm text-zinc-300">
-                {clip.caption_x}
-              </p>
+          <button
+            type="button"
+            onClick={() => setShowCaption((prev) => !prev)}
+            className="mt-3 text-xs text-zinc-500 hover:text-zinc-300"
+          >
+            {showCaption ? "Hide caption editor" : "Edit caption"}
+          </button>
+
+          {showCaption ? (
+            <div className="mt-3">
+              <CaptionEditor
+                clipId={clip.id}
+                initial={clip.caption_x ?? ""}
+                onChange={onCaptionChange}
+              />
             </div>
           ) : null}
 
@@ -269,84 +353,125 @@ function CandidateRow({
   );
 }
 
-function RenderedRow({ clip }: { clip: BoardClip }) {
-  const [busy, setBusy] = useState(false);
+function CaptionEditor({
+  clipId,
+  initial,
+  onChange,
+}: {
+  clipId: string;
+  initial: string;
+  onChange: (next: string) => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">(
+    "idle",
+  );
   const [copied, setCopied] = useState(false);
-  const duration = clip.end_seconds - clip.start_seconds;
 
-  async function onDownload() {
-    setBusy(true);
-    const url = await getClipDownloadUrl(clip.id);
-    setBusy(false);
-    if (!url) {
-      alert("Clip not ready yet.");
-      return;
+  // Bring local state back into sync if the parent replaces the clip
+  // (e.g. after a refresh).
+  useEffect(() => {
+    setValue(initial);
+  }, [initial]);
+
+  async function persist(next: string) {
+    setStatus("saving");
+    const result = await updateClipCaption(clipId, next);
+    if (result.ok) {
+      setStatus("saved");
+      onChange(next);
+      setTimeout(() => setStatus("idle"), 1200);
+    } else {
+      setStatus("error");
     }
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${clip.candidate_index}_${clip.title.replace(/[^a-z0-9]+/gi, "_")}.mp4`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
   }
 
-  async function onCopyCaption() {
-    if (!clip.caption_x) return;
-    await navigator.clipboard.writeText(clip.caption_x);
+  async function onCopy() {
+    await navigator.clipboard.writeText(value);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }
 
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-xs text-zinc-500">
-            <span className="font-mono">
-              {formatTime(clip.start_seconds)} – {formatTime(clip.end_seconds)}
-            </span>
-            <span>·</span>
-            <span>{formatDuration(duration)}</span>
-            {clip.aspect_ratio ? (
-              <>
-                <span>·</span>
-                <span>{clip.aspect_ratio}</span>
-              </>
-            ) : null}
-            {clip.speaker_label ? (
-              <>
-                <span>·</span>
-                <span>{clip.speaker_label}</span>
-              </>
-            ) : null}
-          </div>
-          <h3 className="mt-1 font-semibold text-white">
-            {clip.candidate_index}. {clip.title}
-          </h3>
-        </div>
-
-        <div className="flex flex-shrink-0 items-center gap-2">
-          {clip.caption_x ? (
-            <button
-              type="button"
-              onClick={onCopyCaption}
-              className="rounded border border-zinc-700 px-3 py-1.5 text-xs hover:border-zinc-500"
-            >
-              {copied ? "Copied ✓" : "Copy caption"}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={onDownload}
-            disabled={busy}
-            className="rounded bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-60"
-          >
-            {busy ? "…" : "Download"}
-          </button>
-        </div>
+    <div className="rounded-md border border-zinc-800 bg-black">
+      <textarea
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => {
+          if (value !== initial) persist(value);
+        }}
+        rows={8}
+        className="block w-full resize-y rounded-md bg-transparent px-3 py-2 text-sm text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
+        placeholder="Caption goes here…"
+      />
+      <div className="flex items-center justify-between border-t border-zinc-800 px-3 py-2 text-[11px] text-zinc-500">
+        <span>
+          {status === "saving"
+            ? "Saving…"
+            : status === "saved"
+              ? "Saved ✓"
+              : status === "error"
+                ? "Save failed — try again"
+                : `${value.length} chars`}
+        </span>
+        <button
+          type="button"
+          onClick={onCopy}
+          className="rounded border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-500"
+        >
+          {copied ? "Copied ✓" : "Copy caption"}
+        </button>
       </div>
     </div>
   );
+}
+
+function ForceDownloadButton({
+  videoUrl,
+  filename,
+}: {
+  videoUrl: string | undefined;
+  filename: string;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  async function onClick() {
+    if (!videoUrl) return;
+    setBusy(true);
+    try {
+      // Fetch to blob so the browser actually saves the file instead
+      // of navigating to a signed URL and opening its own preview tab.
+      const res = await fetch(videoUrl);
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      // Free the blob after a beat.
+      setTimeout(() => URL.revokeObjectURL(objUrl), 5_000);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy || !videoUrl}
+      className="flex-shrink-0 rounded bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-60"
+    >
+      {busy ? "Downloading…" : "Download MP4"}
+    </button>
+  );
+}
+
+function buildFilename(clip: BoardClip): string {
+  const slug = clip.title.replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+  return `${String(clip.candidate_index).padStart(2, "0")}_${slug}.mp4`;
 }
 
 function formatTime(seconds: number): string {
