@@ -219,13 +219,16 @@ def analyze_project(project_id: str) -> dict:
                 "analyze_stage": "transcribing",
                 "analyze_stage_pct": 0,
             }).eq("id", project_id).execute()
-            transcript, segments = _transcribe_full(
+            transcript, segments, words = _transcribe_full(
                 source_path,
                 tmpdir,
                 duration_s=duration_secs,
                 on_progress=_on_ts_progress,
             )
-            print(f"[{project_id}] transcript: {len(transcript)} chars · {len(segments)} segments")
+            print(
+                f"[{project_id}] transcript: {len(transcript)} chars · "
+                f"{len(segments)} segments · {len(words)} words"
+            )
 
             sb.table("projects").update({
                 "analyze_stage": "reasoning",
@@ -238,7 +241,7 @@ def analyze_project(project_id: str) -> dict:
                 f"project_title={project_title!r}"
             )
 
-            _insert_clips(sb, project_id, user_id, clips, segments)
+            _insert_clips(sb, project_id, user_id, clips, segments, words)
 
             update_payload: dict = {
                 "status": "awaiting_selection",
@@ -943,11 +946,14 @@ def _transcribe_full(
     tmpdir: Path,
     duration_s: float | None = None,
     on_progress: Callable[[float], None] | None = None,
-) -> tuple[str, list[dict]]:
+) -> tuple[str, list[dict], list[dict]]:
     """Whole-video transcript. Returns:
        - a `[M:SS - M:SS] text` string for Claude to reason over
        - a list of {start, end, text} segments so callers can slice
          out the raw transcript for any [t_start, t_end] window.
+       - a list of {word, start, end} words (word-level timings) so
+         the caption overlay can sync to actual speech instead of
+         estimating from segment boundaries.
        If on_progress is given, calls it with a float in [0, 1] each
        time a new whisper segment arrives — used to drive the live
        stage bar during a long transcribe."""
@@ -967,6 +973,7 @@ def _transcribe_full(
     segments, info = model.transcribe(
         str(wav),
         beam_size=5,
+        word_timestamps=True,
         vad_filter=True,
         vad_parameters={"min_silence_duration_ms": 500},
     )
@@ -974,6 +981,7 @@ def _transcribe_full(
     total_dur = duration_s or float(getattr(info, "duration", 0.0) or 0.0)
 
     seg_list: list[dict] = []
+    word_list: list[dict] = []
     lines: list[str] = []
     last_pct_report = -1.0
     for seg in segments:
@@ -985,6 +993,15 @@ def _transcribe_full(
                 "text": text,
             })
             lines.append(f"[{_fmt_mmss(seg.start)} - {_fmt_mmss(seg.end)}] {text}")
+        for w in (seg.words or []):
+            token = (w.word or "").strip()
+            if not token:
+                continue
+            word_list.append({
+                "word": token,
+                "start": float(w.start),
+                "end": float(w.end),
+            })
         if on_progress and total_dur > 0:
             pct = max(0.0, min(1.0, float(seg.end) / total_dur))
             # Throttle: only report on ~2% jumps to avoid DB thrash.
@@ -999,7 +1016,29 @@ def _transcribe_full(
             on_progress(1.0)
         except Exception:
             pass
-    return "\n".join(lines), seg_list
+    return "\n".join(lines), seg_list, word_list
+
+
+def _slice_transcript_words(
+    words: list[dict], start_s: float, end_s: float
+) -> list[dict]:
+    """Pick word timings that fall inside [start_s, end_s] and
+    normalize to clip-relative seconds. Same shape as the segment
+    slicer, but per-word."""
+    out: list[dict] = []
+    for w in words:
+        if w["end"] <= start_s or w["start"] >= end_s:
+            continue
+        cs = max(0.0, w["start"] - start_s)
+        ce = min(end_s - start_s, w["end"] - start_s)
+        if ce <= cs:
+            continue
+        out.append({
+            "word": w["word"],
+            "start": round(cs, 3),
+            "end": round(ce, 3),
+        })
+    return out
 
 
 def _slice_raw_transcript(
@@ -1153,6 +1192,7 @@ def _insert_clips(
     user_id: str,
     clips: list[dict],
     segments: list[dict],
+    words: list[dict],
 ) -> None:
     rows = []
     for i, c in enumerate(clips, start=1):
@@ -1160,6 +1200,7 @@ def _insert_clips(
         end_s = float(c.get("end_seconds", 0))
         raw = _slice_raw_transcript(segments, start_s, end_s)
         segs = _slice_transcript_segments(segments, start_s, end_s)
+        wds = _slice_transcript_words(words, start_s, end_s)
 
         # Fidelity check: log when Claude's pull_quote doesn't appear in
         # the actual whisper transcript for this range. Big signal that
@@ -1189,6 +1230,7 @@ def _insert_clips(
             "caption_x": c.get("caption_x") or None,
             "transcript_raw": raw or None,
             "transcript_segments": segs or None,
+            "transcript_words": wds or None,
             "aspect_ratio": "9:16",
         })
     if not rows:

@@ -29,6 +29,7 @@ export function ClipPreview({
   endSeconds,
   pullQuote,
   transcriptSegments,
+  transcriptWords,
   style,
   onRangeChange,
   disabled,
@@ -41,6 +42,7 @@ export function ClipPreview({
   endSeconds: number;
   pullQuote: string | null;
   transcriptSegments: Array<{ start: number; end: number; text: string }> | null;
+  transcriptWords: Array<{ word: string; start: number; end: number }> | null;
   style: RenderStyle;
   onRangeChange: (start: number, end: number) => void;
   disabled?: boolean;
@@ -160,7 +162,9 @@ export function ClipPreview({
   }, [current, playing]);
 
   const aspectRatio = style.aspect_ratio;
-  const hasLiveCaptions = !!(transcriptSegments && transcriptSegments.length > 0);
+  const hasLiveCaptions =
+    !!(transcriptWords && transcriptWords.length > 0) ||
+    !!(transcriptSegments && transcriptSegments.length > 0);
   // We show the source at its NATURAL ratio (16:9 for most YouTube)
   // but position captions using the same math the ffmpeg render
   // will use on the target aspect.
@@ -202,6 +206,7 @@ export function ClipPreview({
             <CaptionOverlay
               pullQuote={pullQuote}
               segments={transcriptSegments}
+              words={transcriptWords}
               style={style}
               currentInClip={Math.max(0, current - start)}
               clipDuration={end - start}
@@ -314,63 +319,65 @@ function AspectFrame({ aspect }: { aspect: string }) {
 type TimedChunk = { text: string; start: number; end: number };
 
 /**
- * Build word-level chunks from either the real transcript segments
- * (preferred: each word gets its actual whisper start/end) or a
- * fallback pull-quote spread across the clip duration. Grouped into
- * `chunkSize` word chunks for TikTok-style burn.
- *
- * Word timings within a segment are proportional to character count
- * (rough proxy for speech duration) rather than a naive equal-split.
- * "and so I" and "understood" no longer get the same slot — captions
- * track speech much better in the preview.
+ * Build word-level chunks for the caption overlay. Priority:
+ *   1. Real whisper word timings (from migration 0013). Perfect
+ *      sync — each chunk shows exactly when those words are being
+ *      spoken.
+ *   2. Segment-level whisper output with char-weighted word
+ *      distribution inside each segment (approximate but decent).
+ *   3. Pull-quote spread across the clip duration (placeholder for
+ *      pre-migration projects).
  */
 function buildTimedChunks(
+  words:
+    | Array<{ word: string; start: number; end: number }>
+    | null,
   segments: Array<{ start: number; end: number; text: string }> | null,
   fallbackText: string,
   clipDuration: number,
   chunkSize: number,
 ): TimedChunk[] {
   const size = Math.max(1, chunkSize);
-  const words: Array<{ word: string; start: number; end: number }> = [];
+  const flat: Array<{ word: string; start: number; end: number }> = [];
 
-  const distributeWithinSegment = (
-    ws: string[],
-    segStart: number,
-    segEnd: number,
-  ) => {
-    const dur = Math.max(0.05, segEnd - segStart);
-    // Slight length floor: single-char words shouldn't collapse to
-    // nothing. Add 1 to every char count so "I" ≈ 2 units, "text"
-    // ≈ 5 units, keeping "I" from getting a 20ms slot.
-    const weights = ws.map((w) => Math.max(2, w.length + 1));
-    const total = weights.reduce((a, b) => a + b, 0);
-    let cursor = segStart;
-    for (let i = 0; i < ws.length; i++) {
-      const share = (weights[i] / total) * dur;
-      words.push({
-        word: ws[i],
-        start: cursor,
-        end: cursor + share,
-      });
-      cursor += share;
-    }
-  };
-
-  if (segments && segments.length > 0) {
-    for (const seg of segments) {
-      const ws = seg.text.split(/\s+/).filter(Boolean);
-      if (ws.length === 0) continue;
-      distributeWithinSegment(ws, seg.start, seg.end);
+  if (words && words.length > 0) {
+    for (const w of words) {
+      const token = w.word.trim();
+      if (!token) continue;
+      flat.push({ word: token, start: w.start, end: w.end });
     }
   } else {
-    const ws = (fallbackText || "").split(/\s+/).filter(Boolean);
-    if (ws.length === 0 || clipDuration <= 0) return [];
-    distributeWithinSegment(ws, 0, clipDuration);
+    const distribute = (
+      ws: string[],
+      segStart: number,
+      segEnd: number,
+    ) => {
+      const dur = Math.max(0.05, segEnd - segStart);
+      const weights = ws.map((w) => Math.max(2, w.length + 1));
+      const total = weights.reduce((a, b) => a + b, 0);
+      let cursor = segStart;
+      for (let i = 0; i < ws.length; i++) {
+        const share = (weights[i] / total) * dur;
+        flat.push({ word: ws[i], start: cursor, end: cursor + share });
+        cursor += share;
+      }
+    };
+    if (segments && segments.length > 0) {
+      for (const seg of segments) {
+        const ws = seg.text.split(/\s+/).filter(Boolean);
+        if (ws.length === 0) continue;
+        distribute(ws, seg.start, seg.end);
+      }
+    } else {
+      const ws = (fallbackText || "").split(/\s+/).filter(Boolean);
+      if (ws.length === 0 || clipDuration <= 0) return [];
+      distribute(ws, 0, clipDuration);
+    }
   }
 
   const chunks: TimedChunk[] = [];
-  for (let i = 0; i < words.length; i += size) {
-    const group = words.slice(i, i + size);
+  for (let i = 0; i < flat.length; i += size) {
+    const group = flat.slice(i, i + size);
     chunks.push({
       text: group.map((w) => w.word).join(" "),
       start: group[0].start,
@@ -383,6 +390,7 @@ function buildTimedChunks(
 function CaptionOverlay({
   pullQuote,
   segments,
+  words,
   style,
   currentInClip,
   clipDuration,
@@ -390,21 +398,24 @@ function CaptionOverlay({
 }: {
   pullQuote: string | null;
   segments: Array<{ start: number; end: number; text: string }> | null;
+  words: Array<{ word: string; start: number; end: number }> | null;
   style: RenderStyle;
   currentInClip: number;
   clipDuration: number;
   leadOffset: number;
 }) {
   const cs = style.caption_style;
-  const hasLive = !!segments && segments.length > 0;
+  const hasLive =
+    (!!words && words.length > 0) || (!!segments && segments.length > 0);
 
-  // Live path: word-chunks timed from real whisper segments.
+  // Live path: real word timings when we have them, char-weighted
+  // segment fallback when we don't.
   const liveChunks = useMemo(
     () =>
       hasLive
-        ? buildTimedChunks(segments!, "", clipDuration, cs.words_per_chunk)
+        ? buildTimedChunks(words, segments, "", clipDuration, cs.words_per_chunk)
         : [],
-    [hasLive, segments, clipDuration, cs.words_per_chunk],
+    [hasLive, words, segments, clipDuration, cs.words_per_chunk],
   );
 
   // User-tunable lead-time offset (default 250ms). Positive means

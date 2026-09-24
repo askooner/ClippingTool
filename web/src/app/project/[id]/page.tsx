@@ -156,7 +156,7 @@ async function BoardView({ projectId }: { projectId: string }) {
   const { data: clips } = await supabase
     .from("clips")
     .select(
-      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, caption_x, caption_instagram, caption_youtube, caption_linkedin",
+      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, transcript_words, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, caption_x, caption_instagram, caption_youtube, caption_linkedin",
     )
     .eq("project_id", projectId)
     .order("candidate_index");

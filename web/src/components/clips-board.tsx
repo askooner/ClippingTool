@@ -27,6 +27,7 @@ export type BoardClip = {
   transcript_excerpt: string | null;
   transcript_raw: string | null;
   transcript_segments: Array<{ start: number; end: number; text: string }> | null;
+  transcript_words: Array<{ word: string; start: number; end: number }> | null;
   pull_quote: string | null;
   selected: boolean;
   aspect_ratio: string | null;
@@ -736,6 +737,7 @@ function MainPane({
               endSeconds={clip.end_seconds}
               pullQuote={clip.pull_quote}
               transcriptSegments={clip.transcript_segments}
+              transcriptWords={clip.transcript_words}
               style={effectiveStyle}
               onRangeChange={onRangeChange}
               disabled={disabled}
@@ -1261,6 +1263,7 @@ function RenderedLeftPane({
           endSeconds={clip.end_seconds}
           pullQuote={clip.pull_quote}
           transcriptSegments={clip.transcript_segments}
+          transcriptWords={clip.transcript_words}
           style={effectiveStyle}
           onRangeChange={onRangeChange}
           disabled={disabled}
