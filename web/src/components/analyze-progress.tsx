@@ -132,7 +132,7 @@ export function AnalyzeProgress({
             style={{ width: `${Math.max(3, overallPct)}%` }}
           />
         </div>
-        <div className="mt-3 grid grid-cols-3 gap-2">
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
           {STAGES.map((s) => {
             const state = stageState(s.key, stage as Stage);
             return (

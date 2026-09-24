@@ -54,7 +54,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
-      <header className="flex items-center justify-between border-b border-zinc-900 px-6 py-4">
+      <header className="flex items-center justify-between border-b border-zinc-900 px-4 py-4 sm:px-6">
         <Link href="/dashboard" className="flex items-center gap-2 font-semibold">
           <div className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-500 font-bold">
             C
@@ -62,7 +62,9 @@ export default async function DashboardPage() {
           Clip Engine
         </Link>
         <div className="flex items-center gap-4 text-sm">
-          <span className="text-zinc-400">{user.email}</span>
+          <span className="hidden truncate text-zinc-400 sm:inline-block sm:max-w-[220px]">
+            {user.email}
+          </span>
           <form action={logout}>
             <button
               type="submit"
@@ -74,7 +76,7 @@ export default async function DashboardPage() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-10">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-10">
         <div className="flex flex-wrap items-end justify-between gap-6">
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Your library</h1>

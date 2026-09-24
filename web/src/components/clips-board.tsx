@@ -167,8 +167,10 @@ export function ClipsBoard({
   const barVisible = selectedCandidateCount > 0 || !!error;
   return (
     <div className={`flex flex-col gap-4 ${barVisible ? "pb-24" : ""}`}>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
-        <ClipRail
+      {/* Mobile: horizontal-scrolling rail at the top so users don't
+          have to scroll 20 vertical cards to reach the focused clip. */}
+      <div className="lg:hidden">
+        <MobileRail
           clips={clips}
           focusedId={focused.id}
           onFocus={setFocusedId}
@@ -176,6 +178,20 @@ export function ClipsBoard({
           onBulkToggle={bulkToggle}
           disabled={rendering}
         />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
+        {/* Desktop: full vertical rail sidebar. */}
+        <div className="hidden lg:block">
+          <ClipRail
+            clips={clips}
+            focusedId={focused.id}
+            onFocus={setFocusedId}
+            onToggle={toggle}
+            onBulkToggle={bulkToggle}
+            disabled={rendering}
+          />
+        </div>
 
         <MainPane
           clip={focused}
@@ -189,7 +205,7 @@ export function ClipsBoard({
       </div>
 
       {barVisible ? (
-        <div className="fixed inset-x-0 bottom-4 z-20 mx-auto flex w-full max-w-3xl items-center justify-between gap-4 rounded-lg border border-zinc-800 bg-zinc-950/95 p-3 px-4 shadow-2xl backdrop-blur">
+        <div className="fixed inset-x-4 bottom-4 z-20 mx-auto flex w-auto max-w-3xl items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/95 p-3 shadow-2xl backdrop-blur sm:inset-x-0 sm:w-full sm:px-4">
           <div className="text-sm">
             {error ? (
               <span className="text-red-300">{error}</span>
@@ -274,6 +290,92 @@ function ClipRail({
         ))}
       </ul>
     </aside>
+  );
+}
+
+function MobileRail({
+  clips,
+  focusedId,
+  onFocus,
+  onToggle,
+  onBulkToggle,
+  disabled,
+}: {
+  clips: BoardClip[];
+  focusedId: string;
+  onFocus: (id: string) => void;
+  onToggle: (id: string, next: boolean) => void;
+  onBulkToggle: (next: boolean) => void;
+  disabled: boolean;
+}) {
+  const candidates = clips.filter((c) => c.render_status !== "done");
+  const allSelected =
+    candidates.length > 0 && candidates.every((c) => c.selected);
+
+  return (
+    <div className="rounded-lg border border-zinc-800 bg-zinc-950">
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-900 px-3 py-2">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+          {clips.length} clip{clips.length === 1 ? "" : "s"}
+        </span>
+        {candidates.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => onBulkToggle(!allSelected)}
+            disabled={disabled}
+            className="rounded border border-zinc-800 px-2 py-1 text-[10px] font-medium text-zinc-300 hover:border-zinc-600 disabled:opacity-50"
+          >
+            {allSelected ? "Clear all" : "Select all"}
+          </button>
+        ) : null}
+      </div>
+      <div className="flex snap-x snap-mandatory gap-2 overflow-x-auto p-3">
+        {clips.map((c) => {
+          const focused = c.id === focusedId;
+          const isDone = c.render_status === "done";
+          return (
+            <div
+              key={c.id}
+              className={`flex min-w-[220px] max-w-[240px] snap-start flex-col gap-1 rounded-md border p-2 transition ${
+                focused
+                  ? "border-indigo-500 bg-indigo-500/10"
+                  : "border-zinc-800 bg-zinc-950"
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={c.selected}
+                  onChange={(e) => onToggle(c.id, e.target.checked)}
+                  disabled={disabled || isDone}
+                  title={isDone ? "Already rendered" : "Include in render"}
+                  className="mt-1 h-4 w-4 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                />
+                <button
+                  type="button"
+                  onClick={() => onFocus(c.id)}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="flex items-center gap-1 text-[10px] font-mono text-zinc-500">
+                    <span>{formatTime(c.start_seconds)}</span>
+                    <span>·</span>
+                    <span>{formatDuration(c.end_seconds - c.start_seconds)}</span>
+                    <StatusDot status={c.render_status} />
+                  </div>
+                  <div
+                    className={`mt-0.5 line-clamp-2 text-xs ${
+                      focused ? "font-semibold text-white" : "text-zinc-300"
+                    }`}
+                  >
+                    {c.candidate_index}. {c.title}
+                  </div>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

@@ -49,14 +49,14 @@ export default async function ProjectPage({
 
       <AutoPoller status={project.status} />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-8">
-        <div className="flex items-baseline justify-between">
-          <h1 className="text-2xl font-semibold">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h1 className="min-w-0 flex-1 truncate text-xl font-semibold sm:text-2xl">
             {project.title || "Untitled project"}
           </h1>
           <StatusBadge status={project.status} />
         </div>
-        <p className="mt-1 text-sm text-zinc-500">
+        <p className="mt-1 truncate text-xs text-zinc-500 sm:text-sm">
           Source:{" "}
           <span className="font-mono text-zinc-400">{project.source_ref}</span>
         </p>
