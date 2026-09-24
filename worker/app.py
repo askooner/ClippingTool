@@ -189,6 +189,21 @@ def analyze_project(project_id: str) -> dict:
             duration_secs = _probe_duration(source_path)
             print(f"[{project_id}] duration: {duration_secs:.1f}s")
 
+            # Extract a poster frame for upload projects (URL projects
+            # already have YouTube's thumbnail from oEmbed at create
+            # time; we also have only audio here for URLs). Skip if
+            # the project already has a thumbnail.
+            poster_data_url: str | None = None
+            if (
+                project.get("source_kind") == "upload"
+                and not (project.get("thumbnail_url") or "").strip()
+            ):
+                poster_data_url = _extract_poster_data_url(
+                    source_path, duration_secs, tmpdir
+                )
+                if poster_data_url:
+                    print(f"[{project_id}] extracted poster · {len(poster_data_url) // 1024} KB")
+
             transcript, segments = _transcribe_full(source_path, tmpdir)
             print(f"[{project_id}] transcript: {len(transcript)} chars · {len(segments)} segments")
 
@@ -210,6 +225,8 @@ def analyze_project(project_id: str) -> dict:
             # didn't either — never clobber an existing title.
             if project_title and not (project.get("title") or "").strip():
                 update_payload["title"] = project_title[:200]
+            if poster_data_url:
+                update_payload["thumbnail_url"] = poster_data_url
             sb.table("projects").update(update_payload).eq(
                 "id", project_id
             ).execute()
@@ -851,6 +868,44 @@ def _probe_duration(path: Path) -> float:
         capture_output=True, text=True, check=True,
     )
     return float(result.stdout.strip())
+
+
+def _extract_poster_data_url(
+    source: Path, duration_secs: float, tmpdir: Path
+) -> str | None:
+    """Grab a single frame ~10% into the video and return it as a
+    JPEG data URL (~20-40KB). Used for upload projects so the
+    dashboard tile shows real content instead of a gradient. Best-
+    effort — returns None if ffmpeg fails or the file isn't
+    actually a video (e.g. audio-only .m4a came through)."""
+    try:
+        target_s = max(1.0, min(duration_secs * 0.1, 30.0))
+        out = tmpdir / "poster.jpg"
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error",
+                "-ss", f"{target_s:.2f}",
+                "-i", str(source),
+                "-frames:v", "1",
+                "-vf", "scale=640:-2",
+                "-q:v", "5",  # jpeg quality 2 (best) - 31 (worst); 5 ≈ 75%
+                "-y", str(out),
+            ],
+            check=True,
+            timeout=30,
+        )
+        if not out.exists() or out.stat().st_size == 0:
+            return None
+        import base64
+        data = out.read_bytes()
+        # Sanity cap: refuse anything absurdly large; JPEG @ 640w
+        # should be well under 200KB.
+        if len(data) > 512 * 1024:
+            return None
+        return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+    except Exception as e:
+        print(f"[poster] extraction failed (non-fatal): {e}", flush=True)
+        return None
 
 
 # ─────────────────────────────────────────────────────────────────────

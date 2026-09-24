@@ -3,18 +3,8 @@ import { redirect } from "next/navigation";
 
 import { logout } from "@/app/actions/auth";
 import { backfillUrlProjectMeta } from "@/app/actions/projects";
+import { DashboardGrid, type DashProject } from "@/components/dashboard-grid";
 import { createClient } from "@/lib/supabase/server";
-
-type ProjectRow = {
-  id: string;
-  title: string | null;
-  status: string;
-  source_kind: string;
-  source_ref: string;
-  thumbnail_url: string | null;
-  created_at: string;
-  clips: Array<{ id: string; render_status: string }> | null;
-};
 
 export default async function DashboardPage() {
   const sb = await createClient();
@@ -31,11 +21,10 @@ export default async function DashboardPage() {
     .order("created_at", { ascending: false })
     .limit(50);
 
-  const rows = (projects ?? []) as ProjectRow[];
+  const rows = (projects ?? []) as DashProject[];
 
   // Best-effort backfill: fetch missing title/thumbnail via oEmbed
-  // for any URL project that predates the create-time fetch. The
-  // helper is idempotent so pages with everything filled skip work.
+  // for any URL project that predates the create-time fetch.
   const patches = await backfillUrlProjectMeta(
     rows.map((r) => ({
       id: r.id,
@@ -108,10 +97,8 @@ export default async function DashboardPage() {
         {rows.length === 0 ? (
           <EmptyState />
         ) : (
-          <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {rows.map((p) => (
-              <ProjectCard key={p.id} project={p} />
-            ))}
+          <div className="mt-8">
+            <DashboardGrid projects={rows} />
           </div>
         )}
       </main>
@@ -140,181 +127,6 @@ function Stat({
       <span className="text-zinc-500">{label}</span>
     </span>
   );
-}
-
-function ProjectCard({ project }: { project: ProjectRow }) {
-  const clips = project.clips ?? [];
-  const total = clips.length;
-  const ready = clips.filter((c) => c.render_status === "done").length;
-  const failed = clips.filter((c) => c.render_status === "failed").length;
-  const rendering = clips.filter((c) => c.render_status === "rendering").length;
-
-  return (
-    <Link
-      href={`/project/${project.id}`}
-      className="group relative flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 transition hover:-translate-y-0.5 hover:border-zinc-600 hover:shadow-[0_8px_32px_rgba(0,0,0,0.4)]"
-    >
-      <Poster
-        thumbnailUrl={project.thumbnail_url}
-        kind={project.source_kind}
-        title={friendlyTitle(project)}
-      />
-
-      <div className="absolute right-3 top-3">
-        <StatusPill status={project.status} />
-      </div>
-
-      <div className="flex flex-1 flex-col gap-2 p-4">
-        <h2 className="line-clamp-2 text-base font-semibold leading-tight text-white group-hover:text-indigo-200">
-          {friendlyTitle(project)}
-        </h2>
-        <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500">
-          <span>{relativeTime(project.created_at)}</span>
-          {total > 0 ? (
-            <>
-              <span aria-hidden>·</span>
-              <span>
-                <span className="text-zinc-300">{total}</span> candidate{total === 1 ? "" : "s"}
-              </span>
-            </>
-          ) : null}
-          {ready > 0 ? (
-            <>
-              <span aria-hidden>·</span>
-              <span className="font-medium text-emerald-400">{ready} ready</span>
-            </>
-          ) : null}
-          {rendering > 0 ? (
-            <>
-              <span aria-hidden>·</span>
-              <span className="text-indigo-300">{rendering} rendering</span>
-            </>
-          ) : null}
-          {failed > 0 ? (
-            <>
-              <span aria-hidden>·</span>
-              <span className="text-red-400">{failed} failed</span>
-            </>
-          ) : null}
-        </div>
-      </div>
-    </Link>
-  );
-}
-
-/**
- * Poster area at the top of a project card. Priority:
- *   1. real thumbnail_url from YouTube (or later, extracted frame)
- *   2. seeded gradient fallback so the card never looks empty
- */
-function Poster({
-  thumbnailUrl,
-  kind,
-  title,
-}: {
-  thumbnailUrl: string | null;
-  kind: string;
-  title: string;
-}) {
-  if (thumbnailUrl) {
-    return (
-      <div className="relative aspect-[16/9] w-full overflow-hidden bg-black">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={thumbnailUrl}
-          alt=""
-          className="absolute inset-0 h-full w-full object-cover transition group-hover:scale-[1.02]"
-          loading="lazy"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
-        <span className="absolute bottom-3 left-3 rounded border border-white/20 bg-black/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/80 backdrop-blur">
-          {kind === "youtube_url" ? "YouTube" : "Upload"}
-        </span>
-      </div>
-    );
-  }
-
-  // No thumbnail — build a gradient keyed off the title so different
-  // projects get different colors even in the empty state.
-  const hue = hashHue(title);
-  const bg = `linear-gradient(135deg, hsl(${hue}, 65%, 22%), hsl(${(hue + 40) % 360}, 55%, 12%))`;
-  return (
-    <div
-      className="relative flex aspect-[16/9] w-full items-center justify-center bg-black"
-      style={{ background: bg }}
-    >
-      <span className="text-lg font-semibold uppercase tracking-[0.2em] text-white/70">
-        {kind === "youtube_url" ? "URL" : "FILE"}
-      </span>
-      <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
-    </div>
-  );
-}
-
-function StatusPill({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    pending: "bg-zinc-900/90 text-zinc-300 border-zinc-700",
-    analyzing: "bg-indigo-500/90 text-white border-indigo-400",
-    awaiting_selection: "bg-amber-500/90 text-black border-amber-400",
-    rendering: "bg-indigo-500/90 text-white border-indigo-400",
-    done: "bg-emerald-500/90 text-black border-emerald-400",
-    failed: "bg-red-500/90 text-white border-red-400",
-  };
-  return (
-    <span
-      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium capitalize shadow-sm backdrop-blur ${
-        styles[status] ?? "bg-zinc-900/90 text-zinc-300 border-zinc-700"
-      }`}
-    >
-      {status.replace("_", " ")}
-    </span>
-  );
-}
-
-function friendlyTitle(p: ProjectRow): string {
-  if (p.title && p.title.trim()) return p.title.trim();
-  if (p.source_kind === "upload") {
-    const leaf = p.source_ref.split("/").pop() || p.source_ref;
-    return leaf.replace(/\.[^.]+$/, "");
-  }
-  try {
-    const u = new URL(p.source_ref);
-    const id =
-      u.searchParams.get("v") ??
-      u.pathname.split("/").filter(Boolean).pop() ??
-      p.source_ref;
-    return `Video · ${id}`;
-  } catch {
-    return "Untitled project";
-  }
-}
-
-function relativeTime(iso: string): string {
-  const then = new Date(iso).getTime();
-  if (!Number.isFinite(then)) return "";
-  const diffMs = Date.now() - then;
-  const min = 60_000;
-  const hour = 60 * min;
-  const day = 24 * hour;
-  if (diffMs < min) return "just now";
-  if (diffMs < hour) return `${Math.floor(diffMs / min)}m ago`;
-  if (diffMs < day) return `${Math.floor(diffMs / hour)}h ago`;
-  if (diffMs < 7 * day) return `${Math.floor(diffMs / day)}d ago`;
-  return new Date(iso).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
-}
-
-// Deterministic hue [0,360) from a string — used to give
-// thumbnail-less cards visually distinct gradient posters.
-function hashHue(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) {
-    h = (h << 5) - h + s.charCodeAt(i);
-    h |= 0;
-  }
-  return Math.abs(h) % 360;
 }
 
 function EmptyState() {

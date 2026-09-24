@@ -64,6 +64,41 @@ export function ClipsBoard({
       "",
   );
 
+  // Keyboard nav: j/k or ↑/↓ move between clips in the rail. Skip
+  // when the user is typing in an input/textarea so we don't hijack
+  // the caption editor.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement | null;
+      const tag = t?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        t?.isContentEditable
+      ) {
+        return;
+      }
+      const step =
+        e.key === "j" || e.key === "ArrowDown"
+          ? 1
+          : e.key === "k" || e.key === "ArrowUp"
+            ? -1
+            : 0;
+      if (!step) return;
+      e.preventDefault();
+      setClips((current) => {
+        const idx = current.findIndex((c) => c.id === focusedId);
+        if (idx === -1) return current;
+        const next = current[Math.max(0, Math.min(current.length - 1, idx + step))];
+        if (next) setFocusedId(next.id);
+        return current;
+      });
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusedId]);
+
   // Keep local state in sync when the parent hands us fresh clips
   // (after router.refresh).
   useEffect(() => {
@@ -305,65 +340,94 @@ function MainPane({
   const duration = clip.end_seconds - clip.start_seconds;
   const [styleOpen, setStyleOpen] = useState(false);
 
-  return (
-    <div className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-2xl font-semibold leading-tight text-white">
-            {clip.candidate_index}. {clip.title}
-          </h2>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <MetaChip label={`${formatTime(clip.start_seconds)} – ${formatTime(clip.end_seconds)}`} mono />
-            <MetaChip label={formatDuration(duration)} />
-            {clip.aspect_ratio ? <MetaChip label={clip.aspect_ratio} /> : null}
-            {clip.speaker_label ? <MetaChip label={clip.speaker_label} /> : null}
-          </div>
+  const header = (
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-2xl font-semibold leading-tight text-white">
+          {clip.candidate_index}. {clip.title}
+        </h2>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+          <MetaChip label={`${formatTime(clip.start_seconds)} – ${formatTime(clip.end_seconds)}`} mono />
+          <MetaChip label={formatDuration(duration)} />
+          {clip.aspect_ratio ? <MetaChip label={clip.aspect_ratio} /> : null}
+          {clip.speaker_label ? <MetaChip label={clip.speaker_label} /> : null}
         </div>
-        {rendered ? (
-          <DownloadButton videoUrl={videoUrl} filename={buildFilename(clip)} />
-        ) : (
-          <IncludeToggle
-            selected={clip.selected}
-            onToggle={onToggle}
-            disabled={disabled}
-          />
-        )}
-      </header>
-
+      </div>
       {rendered ? (
-        <VideoPane videoUrl={videoUrl} />
+        <DownloadButton videoUrl={videoUrl} filename={buildFilename(clip)} />
       ) : (
-        <StyleStrip
-          style={style}
-          onStyleChange={onStyleChange}
+        <IncludeToggle
+          selected={clip.selected}
+          onToggle={onToggle}
           disabled={disabled}
-          open={styleOpen}
-          onOpenChange={setStyleOpen}
         />
       )}
+    </header>
+  );
 
+  const failureBox =
+    clip.render_status === "failed" && clip.error_message ? (
+      <details className="rounded border border-red-900/60 bg-red-950/20 p-3 text-xs">
+        <summary className="cursor-pointer text-red-300">
+          Show last error
+        </summary>
+        <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-red-200/90">
+          {clip.error_message}
+        </pre>
+      </details>
+    ) : null;
+
+  // Rendered layout: video on the left, caption + fidelity on the
+  // right. Optimised for the mobile-scroller review flow — you can
+  // watch the clip and edit its caption without scrolling.
+  if (rendered) {
+    return (
+      <div className="flex flex-col gap-4">
+        {header}
+        <div className="grid gap-4 md:grid-cols-[minmax(240px,340px)_1fr]">
+          <div className="md:sticky md:top-4 md:self-start">
+            <VideoPane videoUrl={videoUrl} />
+          </div>
+          <div className="flex flex-col gap-4">
+            <CaptionEditor
+              clipId={clip.id}
+              initial={clip.caption_x ?? ""}
+              onChange={onCaptionChange}
+              pullQuote={clip.pull_quote}
+            />
+            <FidelityPanel
+              pullQuote={clip.pull_quote}
+              rawTranscript={clip.transcript_raw}
+            />
+          </div>
+        </div>
+        {failureBox}
+      </div>
+    );
+  }
+
+  // Candidate layout: unchanged — style strip + caption stacked.
+  return (
+    <div className="flex flex-col gap-4">
+      {header}
+      <StyleStrip
+        style={style}
+        onStyleChange={onStyleChange}
+        disabled={disabled}
+        open={styleOpen}
+        onOpenChange={setStyleOpen}
+      />
       <CaptionEditor
         clipId={clip.id}
         initial={clip.caption_x ?? ""}
         onChange={onCaptionChange}
         pullQuote={clip.pull_quote}
       />
-
       <FidelityPanel
         pullQuote={clip.pull_quote}
         rawTranscript={clip.transcript_raw}
       />
-
-      {clip.render_status === "failed" && clip.error_message ? (
-        <details className="rounded border border-red-900/60 bg-red-950/20 p-3 text-xs">
-          <summary className="cursor-pointer text-red-300">
-            Show last error
-          </summary>
-          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-red-200/90">
-            {clip.error_message}
-          </pre>
-        </details>
-      ) : null}
+      {failureBox}
     </div>
   );
 }
