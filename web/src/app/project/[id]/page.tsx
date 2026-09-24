@@ -47,7 +47,7 @@ export default async function ProjectPage({
 
       <AutoPoller status={project.status} />
 
-      <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-12">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-8">
         <div className="flex items-baseline justify-between">
           <h1 className="text-2xl font-semibold">
             {project.title || "Untitled project"}

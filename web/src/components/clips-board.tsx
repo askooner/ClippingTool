@@ -384,16 +384,17 @@ function MainPane({
     return (
       <div className="flex flex-col gap-4">
         {header}
-        <div className="grid gap-4 md:grid-cols-[minmax(240px,340px)_1fr]">
-          <div className="md:sticky md:top-4 md:self-start">
+        <div className="grid gap-6 lg:grid-cols-[minmax(280px,380px)_1fr]">
+          <div className="lg:sticky lg:top-4 lg:self-start">
             <VideoPane videoUrl={videoUrl} />
           </div>
-          <div className="flex flex-col gap-4">
+          <div className="flex min-h-0 flex-col gap-3">
             <CaptionEditor
               clipId={clip.id}
               initial={clip.caption_x ?? ""}
               onChange={onCaptionChange}
               pullQuote={clip.pull_quote}
+              rows={14}
             />
             <FidelityPanel
               pullQuote={clip.pull_quote}
@@ -535,19 +536,19 @@ function StyleStrip({
 function VideoPane({ videoUrl }: { videoUrl: string | undefined }) {
   if (!videoUrl) {
     return (
-      <div className="flex aspect-[9/16] max-h-[560px] items-center justify-center rounded-lg border border-zinc-800 bg-black text-xs text-zinc-500">
+      <div className="flex aspect-video items-center justify-center rounded-lg border border-zinc-800 bg-black text-xs text-zinc-500">
         Preview unavailable — reload the page.
       </div>
     );
   }
   return (
-    <div className="flex justify-center rounded-lg border border-zinc-800 bg-black">
+    <div className="overflow-hidden rounded-lg border border-zinc-800 bg-black">
       <video
         src={videoUrl}
         controls
         playsInline
         preload="metadata"
-        className="max-h-[560px] w-auto max-w-full rounded-lg"
+        className="block h-auto w-full max-h-[560px] object-contain"
       />
     </div>
   );
@@ -558,11 +559,13 @@ function CaptionEditor({
   initial,
   onChange,
   pullQuote,
+  rows = 6,
 }: {
   clipId: string;
   initial: string;
   onChange: (next: string) => void;
   pullQuote: string | null;
+  rows?: number;
 }) {
   const [value, setValue] = useState(initial);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">(
@@ -614,7 +617,7 @@ function CaptionEditor({
         onBlur={() => {
           if (value !== initial) persist(value);
         }}
-        rows={6}
+        rows={rows}
         className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
         placeholder="Caption goes here…"
       />
