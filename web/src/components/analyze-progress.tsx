@@ -10,10 +10,32 @@ const STAGES: Array<{
   hint: string;
   // Rough share of total analyze time, used to project overall %.
   share: number;
+  // Rough expected wall-clock (sec) in this stage — used only to
+  // synthesize a creeping % when the worker doesn't emit granular
+  // progress (fetching / reasoning). Never reaches 100.
+  expectedSec: number;
 }> = [
-  { key: "fetching", label: "Fetching audio", hint: "Downloading from source", share: 0.1 },
-  { key: "transcribing", label: "Transcribing", hint: "Running Whisper on audio", share: 0.75 },
-  { key: "reasoning", label: "Finding clips", hint: "Claude reviewing transcript", share: 0.15 },
+  {
+    key: "fetching",
+    label: "Fetching audio",
+    hint: "Warming up the worker and pulling audio (~30-90s on cold start)",
+    share: 0.1,
+    expectedSec: 90,
+  },
+  {
+    key: "transcribing",
+    label: "Transcribing",
+    hint: "Whisper is reading the audio. Roughly 1 min per 6 min of source.",
+    share: 0.75,
+    expectedSec: 300,
+  },
+  {
+    key: "reasoning",
+    label: "Finding clips",
+    hint: "Claude is picking clip-worthy moments (~30-90s)",
+    share: 0.15,
+    expectedSec: 60,
+  },
 ];
 
 export function AnalyzeProgress({
@@ -41,6 +63,18 @@ export function AnalyzeProgress({
       ? Math.max(0, Math.floor((now - startedMs) / 1000))
       : 0;
 
+  // Track when each stage first appeared so we can synthesize a
+  // creeping % for stages without granular signal (fetching,
+  // reasoning). Keyed by stage name so a page refresh mid-stage
+  // resets the local clock — that's fine; still moves.
+  const [stageStarts, setStageStarts] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!stage) return;
+    setStageStarts((prev) =>
+      prev[stage] ? prev : { ...prev, [stage]: Date.now() },
+    );
+  }, [stage]);
+
   // Rough ETA: whisper on medium.en (GPU T4) tends to run ~5-8×
   // realtime on speech-heavy content. Use 6× as a middle estimate.
   const etaSec =
@@ -48,7 +82,17 @@ export function AnalyzeProgress({
       ? Math.max(60, Math.round(durationSecs / 6 + 45))
       : null;
 
-  const overallPct = computeOverallPct(stage as Stage, stagePct);
+  const stageInSec =
+    stage && stageStarts[stage]
+      ? Math.max(0, (now - stageStarts[stage]) / 1000)
+      : 0;
+
+  const overallPct = computeOverallPct(stage as Stage, stagePct, stageInSec);
+  const displayStagePct = stagePctForDisplay(
+    stage as Stage,
+    stagePct,
+    stageInSec,
+  );
 
   const heading =
     status === "pending"
@@ -108,7 +152,7 @@ export function AnalyzeProgress({
                   </div>
                   {state === "active" ? (
                     <div className="truncate text-[10px] text-zinc-500">
-                      {s.key === "transcribing" ? `${stagePct}%` : "working…"}
+                      {displayStagePct}%
                     </div>
                   ) : null}
                 </div>
@@ -164,18 +208,34 @@ function stageState(
   return "pending";
 }
 
-function computeOverallPct(stage: Stage, stagePct: number): number {
-  if (!stage) return 2;
+function stagePctForDisplay(
+  stage: Stage,
+  workerPct: number,
+  stageInSec: number,
+): number {
+  if (!stage) return 0;
+  // Trust worker-emitted pct when it's meaningful (transcribing).
+  if (workerPct > 0) return Math.min(99, Math.round(workerPct));
+  // Otherwise synthesize a creeping % from expected wall-clock so
+  // the UI keeps moving. Cap at 90% so we never claim done before
+  // the worker actually advances the stage.
+  const s = STAGES.find((x) => x.key === stage);
+  if (!s) return 0;
+  const synth = Math.min(0.9, stageInSec / s.expectedSec);
+  return Math.round(synth * 100);
+}
+
+function computeOverallPct(
+  stage: Stage,
+  workerPct: number,
+  stageInSec: number,
+): number {
+  if (!stage) return 3;
   let acc = 0;
   for (const s of STAGES) {
     if (s.key === stage) {
-      const pct = Math.max(0, Math.min(100, stagePct));
-      // "reasoning" stagePct is always 0 while Claude is running, so
-      // treat its "active" state as filling half its share so the bar
-      // doesn't stall.
-      const inStage =
-        stage === "reasoning" ? Math.max(pct / 100, 0.5) : pct / 100;
-      acc += s.share * inStage;
+      const disp = stagePctForDisplay(stage, workerPct, stageInSec) / 100;
+      acc += s.share * disp;
       break;
     }
     acc += s.share;

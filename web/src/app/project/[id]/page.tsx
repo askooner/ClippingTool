@@ -2,7 +2,6 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import {
-  devSimulateAnalyze,
   getSignedUrlsForProject,
   retryAnalyze,
 } from "@/app/actions/projects";
@@ -10,6 +9,7 @@ import { AnalyzeProgress } from "@/components/analyze-progress";
 import { AutoPoller } from "@/components/auto-poller";
 import { AutoTrigger } from "@/components/auto-trigger";
 import { ClipsBoard, type BoardClip } from "@/components/clips-board";
+import { RetryAnalyzeButton } from "@/components/retry-analyze-button";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function ProjectPage({
@@ -123,7 +123,7 @@ function ProcessingView({
   durationSecs: number | null;
 }) {
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8">
+    <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-6">
       <AnalyzeProgress
         status={status}
         stage={analyzeStage}
@@ -137,43 +137,7 @@ function ProcessingView({
       ) : null}
 
       {status === "pending" ? (
-        <form
-          action={async () => {
-            "use server";
-            await retryAnalyze(projectId, { force: true });
-          }}
-          className="mt-6 inline-block"
-        >
-          <button
-            type="submit"
-            className="rounded-md bg-indigo-500 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-400"
-          >
-            Retry / kick the worker
-          </button>
-          <p className="mt-2 text-xs text-zinc-500">
-            If the page still shows &ldquo;pending&rdquo; after a minute, click this.
-          </p>
-        </form>
-      ) : null}
-
-      {process.env.NODE_ENV !== "production" ? (
-        <form
-          action={async () => {
-            "use server";
-            await devSimulateAnalyze(projectId);
-          }}
-          className="mt-8 inline-block rounded border border-amber-700 bg-amber-950/30 p-3"
-        >
-          <p className="mb-2 text-xs text-amber-300">
-            DEV ONLY · skip the worker and write fake clips
-          </p>
-          <button
-            type="submit"
-            className="rounded bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-500"
-          >
-            Simulate analyze
-          </button>
-        </form>
+        <RetryAnalyzeButton projectId={projectId} startedAt={analyzeStartedAt} />
       ) : null}
     </div>
   );
