@@ -136,6 +136,7 @@ export function ClipPreview({
   }, [current, playing]);
 
   const aspectRatio = style.aspect_ratio;
+  const hasLiveCaptions = !!(transcriptSegments && transcriptSegments.length > 0);
   // We show the source at its NATURAL ratio (16:9 for most YouTube)
   // but position captions using the same math the ffmpeg render
   // will use on the target aspect.
@@ -199,6 +200,13 @@ export function ClipPreview({
         saveState={saveState}
         saveError={saveError}
       />
+      {!hasLiveCaptions ? (
+        <div className="rounded border border-amber-800/50 bg-amber-950/20 px-3 py-2 text-[11px] text-amber-300/90">
+          Live-synced captions aren&rsquo;t stored for this project. Re-analyze
+          it (or start a new one) after applying migration 0012 to see word-
+          by-word captions here. Style + position preview still works.
+        </div>
+      ) : null}
 
       <Timeline
         duration={sourceDuration}
@@ -230,23 +238,49 @@ export function ClipPreview({
 }
 
 function AspectFrame({ aspect }: { aspect: string }) {
-  // Draw a translucent guide showing what the render aspect will
-  // crop from the 16:9 source.
+  // Letterbox effect: darken the parts of the 16:9 source that fall
+  // OUTSIDE the render aspect crop. Real-editor style — shows you
+  // exactly what will end up in the burned MP4.
   const r = aspectToRatio(aspect);
   const sourceR = 16 / 9;
-  let widthPct = 100;
-  let heightPct = 100;
-  if (r < sourceR) widthPct = (r / sourceR) * 100;
-  else if (r > sourceR) heightPct = (sourceR / r) * 100;
+  if (Math.abs(r - sourceR) < 0.02) return null; // 16:9 render = no crop needed
+
+  // Percentage of the source frame that the crop leaves visible.
+  const isPortraitCrop = r < sourceR;
+  const bandPct = isPortraitCrop
+    ? (1 - r / sourceR) * 50 // % on EACH side (left+right)
+    : (1 - sourceR / r) * 50; // % on top+bottom
+
   return (
-    <div
-      className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border border-white/25"
-      style={{ width: `${widthPct}%`, height: `${heightPct}%` }}
-    >
-      <div className="absolute -top-6 left-0 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white/80 backdrop-blur">
-        {aspect} render crop
+    <>
+      {/* Dark bands on the sides (portrait crops like 9:16, 1:1, 4:5) */}
+      {isPortraitCrop ? (
+        <>
+          <div
+            className="absolute inset-y-0 left-0 bg-black/55"
+            style={{ width: `${bandPct}%` }}
+          />
+          <div
+            className="absolute inset-y-0 right-0 bg-black/55"
+            style={{ width: `${bandPct}%` }}
+          />
+        </>
+      ) : (
+        <>
+          <div
+            className="absolute inset-x-0 top-0 bg-black/55"
+            style={{ height: `${bandPct}%` }}
+          />
+          <div
+            className="absolute inset-x-0 bottom-0 bg-black/55"
+            style={{ height: `${bandPct}%` }}
+          />
+        </>
+      )}
+      <div className="pointer-events-none absolute left-2 top-2 rounded border border-white/25 bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white/80 backdrop-blur">
+        {aspect} crop
       </div>
-    </div>
+    </>
   );
 }
 
@@ -319,26 +353,31 @@ function CaptionOverlay({
   clipDuration: number;
 }) {
   const cs = style.caption_style;
-  const chunks = useMemo(
+  const hasLive = !!segments && segments.length > 0;
+
+  // Live path: word-chunks timed from real whisper segments.
+  const liveChunks = useMemo(
     () =>
-      buildTimedChunks(
-        segments,
-        pullQuote || "Live captions will render here as the clip plays.",
-        clipDuration,
-        cs.words_per_chunk,
-      ),
-    [segments, pullQuote, clipDuration, cs.words_per_chunk],
+      hasLive
+        ? buildTimedChunks(segments!, "", clipDuration, cs.words_per_chunk)
+        : [],
+    [hasLive, segments, clipDuration, cs.words_per_chunk],
   );
 
   let chunk = "";
-  if (chunks.length > 0) {
+  if (hasLive) {
     const active =
-      chunks.find(
+      liveChunks.find(
         (c) => currentInClip >= c.start - 0.05 && currentInClip < c.end,
       ) ?? null;
     if (active) chunk = active.text;
-    else if (currentInClip < chunks[0].start) chunk = chunks[0].text;
-    else chunk = chunks[chunks.length - 1].text;
+    // else: gap between segments → show nothing (natural pause)
+  } else {
+    // Fallback: static pull-quote so you at least see font/size/
+    // color/position. Doesn't try to fake live sync.
+    const raw = pullQuote || "Live captions preview";
+    const first = raw.split(/\s+/).slice(0, cs.words_per_chunk).join(" ");
+    chunk = first || "Preview";
   }
 
   if (!chunk) return null;
