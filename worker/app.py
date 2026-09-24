@@ -73,7 +73,10 @@ heavy_image = (
     )
     .pip_install(
         "faster-whisper>=1.0.3",
-        "yt-dlp>=2026.1.1",
+        # YouTube's anti-scrape moves fast; keep yt-dlp on the very
+        # latest release. force-reinstall in Modal image doesn't stick,
+        # but this pin bumps whenever we rebuild the image.
+        "yt-dlp>=2026.9.1",
         "anthropic>=0.39.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
@@ -588,8 +591,14 @@ _YTDLP_UA = (
 def _yt_dlp_base_args() -> list[str]:
     return [
         "yt-dlp",
+        # Player client fanout, ordered by the ones currently most
+        # reliable against YouTube's PO Token / SABR-only rollout:
+        # - tv (Roku): serves formats without PO Token (as of 2026)
+        # - web_safari: fallback that sometimes bypasses the check
+        # - default, ios, mweb, web_creator: last-ditch attempts
+        # We drop tv_embedded (yt-dlp now marks it "unsupported").
         "--extractor-args",
-        "youtube:player_client=default,mweb,web_creator,tv_embedded,ios,web_safari",
+        "youtube:player_client=tv,web_safari,default,ios,mweb,web_creator",
         "--user-agent", _YTDLP_UA,
         "--remote-components", "ejs:github",
         "--no-check-certificate",
