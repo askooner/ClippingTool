@@ -303,72 +303,51 @@ function MainPane({
 }) {
   const rendered = clip.render_status === "done";
   const duration = clip.end_seconds - clip.start_seconds;
+  const [styleOpen, setStyleOpen] = useState(false);
 
   return (
     <div className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-baseline justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-            <span className="font-mono">
-              {formatTime(clip.start_seconds)} – {formatTime(clip.end_seconds)}
-            </span>
-            <span>·</span>
-            <span>{formatDuration(duration)}</span>
-            {clip.aspect_ratio ? (
-              <>
-                <span>·</span>
-                <span>{clip.aspect_ratio}</span>
-              </>
-            ) : null}
-            {clip.speaker_label ? (
-              <>
-                <span>·</span>
-                <span>{clip.speaker_label}</span>
-              </>
-            ) : null}
-          </div>
-          <h2 className="mt-1 text-2xl font-semibold text-white">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-2xl font-semibold leading-tight text-white">
             {clip.candidate_index}. {clip.title}
           </h2>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <MetaChip label={`${formatTime(clip.start_seconds)} – ${formatTime(clip.end_seconds)}`} mono />
+            <MetaChip label={formatDuration(duration)} />
+            {clip.aspect_ratio ? <MetaChip label={clip.aspect_ratio} /> : null}
+            {clip.speaker_label ? <MetaChip label={clip.speaker_label} /> : null}
+          </div>
         </div>
         {rendered ? (
-          <div className="flex flex-shrink-0 items-center gap-2">
-            <DownloadButton videoUrl={videoUrl} filename={buildFilename(clip)} />
-          </div>
+          <DownloadButton videoUrl={videoUrl} filename={buildFilename(clip)} />
         ) : (
-          <label className="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm">
-            <input
-              type="checkbox"
-              checked={clip.selected}
-              onChange={(e) => onToggle(e.target.checked)}
-              disabled={disabled}
-              className="h-4 w-4 cursor-pointer accent-indigo-500 disabled:opacity-50"
-            />
-            <span>Include in next render</span>
-          </label>
+          <IncludeToggle
+            selected={clip.selected}
+            onToggle={onToggle}
+            disabled={disabled}
+          />
         )}
       </header>
 
       {rendered ? (
         <VideoPane videoUrl={videoUrl} />
       ) : (
-        <div className="grid gap-4 md:grid-cols-[minmax(320px,1fr)_320px]">
-          <StylePanel style={style} onChange={onStyleChange} disabled={disabled} />
-          <StylePreview style={style} />
-        </div>
+        <StyleStrip
+          style={style}
+          onStyleChange={onStyleChange}
+          disabled={disabled}
+          open={styleOpen}
+          onOpenChange={setStyleOpen}
+        />
       )}
 
       <CaptionEditor
         clipId={clip.id}
         initial={clip.caption_x ?? ""}
         onChange={onCaptionChange}
+        pullQuote={clip.pull_quote}
       />
-
-      {clip.pull_quote ? (
-        <blockquote className="rounded-md border-l-2 border-indigo-500 bg-zinc-950 py-3 pl-4 pr-3 italic text-zinc-300">
-          &ldquo;{clip.pull_quote}&rdquo;
-        </blockquote>
-      ) : null}
 
       <FidelityPanel
         pullQuote={clip.pull_quote}
@@ -384,6 +363,106 @@ function MainPane({
             {clip.error_message}
           </pre>
         </details>
+      ) : null}
+    </div>
+  );
+}
+
+function MetaChip({ label, mono }: { label: string; mono?: boolean }) {
+  return (
+    <span
+      className={`rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-400 ${
+        mono ? "font-mono" : ""
+      }`}
+    >
+      {label}
+    </span>
+  );
+}
+
+function IncludeToggle({
+  selected,
+  onToggle,
+  disabled,
+}: {
+  selected: boolean;
+  onToggle: (next: boolean) => void;
+  disabled: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(!selected)}
+      disabled={disabled}
+      className={`flex flex-shrink-0 items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition disabled:opacity-50 ${
+        selected
+          ? "bg-indigo-500 text-white hover:bg-indigo-400"
+          : "border border-zinc-700 text-zinc-200 hover:border-zinc-500"
+      }`}
+    >
+      <span
+        className={`flex h-4 w-4 items-center justify-center rounded-sm border ${
+          selected
+            ? "border-white/70 bg-white/20"
+            : "border-zinc-600"
+        }`}
+      >
+        {selected ? (
+          <svg viewBox="0 0 12 12" className="h-3 w-3 text-white">
+            <path
+              d="M2 6.5l2.5 2.5L10 3"
+              stroke="currentColor"
+              strokeWidth="2"
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ) : null}
+      </span>
+      {selected ? "Selected for render" : "Add to render"}
+    </button>
+  );
+}
+
+function StyleStrip({
+  style,
+  onStyleChange,
+  disabled,
+  open,
+  onOpenChange,
+}: {
+  style: RenderStyle;
+  onStyleChange: (next: RenderStyle) => void;
+  disabled: boolean;
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
+}) {
+  const cs = style.caption_style;
+  const summary = `${style.aspect_ratio} · ${cs.font} · ${cs.size_px}px · ${cs.position}`;
+
+  return (
+    <div className="rounded-lg border border-zinc-800 bg-zinc-950">
+      <button
+        type="button"
+        onClick={() => onOpenChange(!open)}
+        className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left"
+      >
+        <div>
+          <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+            Render style
+          </div>
+          <div className="mt-0.5 text-sm text-zinc-200">{summary}</div>
+        </div>
+        <span className="text-xs text-zinc-500">
+          {open ? "Hide" : "Edit"}
+        </span>
+      </button>
+      {open ? (
+        <div className="grid gap-4 border-t border-zinc-800 p-4 md:grid-cols-[minmax(320px,1fr)_260px]">
+          <StylePanel style={style} onChange={onStyleChange} disabled={disabled} />
+          <StylePreview style={style} />
+        </div>
       ) : null}
     </div>
   );
@@ -414,10 +493,12 @@ function CaptionEditor({
   clipId,
   initial,
   onChange,
+  pullQuote,
 }: {
   clipId: string;
   initial: string;
   onChange: (next: string) => void;
+  pullQuote: string | null;
 }) {
   const [value, setValue] = useState(initial);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">(
@@ -449,8 +530,19 @@ function CaptionEditor({
 
   return (
     <div className="rounded-md border border-zinc-800 bg-zinc-950">
-      <div className="border-b border-zinc-800 px-3 py-2 text-[11px] font-medium uppercase tracking-wide text-zinc-500">
-        Caption
+      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+          Caption
+        </span>
+        <span className="text-[11px] text-zinc-600">
+          {status === "saving"
+            ? "Saving…"
+            : status === "saved"
+              ? "Saved ✓"
+              : status === "error"
+                ? "Save failed"
+                : `${value.length} chars`}
+        </span>
       </div>
       <textarea
         value={value}
@@ -458,20 +550,16 @@ function CaptionEditor({
         onBlur={() => {
           if (value !== initial) persist(value);
         }}
-        rows={10}
-        className="block w-full resize-y bg-transparent px-3 py-2 text-sm text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
+        rows={6}
+        className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
         placeholder="Caption goes here…"
       />
-      <div className="flex items-center justify-between border-t border-zinc-800 px-3 py-2 text-[11px] text-zinc-500">
-        <span>
-          {status === "saving"
-            ? "Saving…"
-            : status === "saved"
-              ? "Saved ✓"
-              : status === "error"
-                ? "Save failed — try again"
-                : `${value.length} chars`}
-        </span>
+      {pullQuote ? (
+        <div className="border-t border-zinc-900 px-3 py-2 text-[11px] italic text-zinc-500">
+          Key line: &ldquo;{pullQuote}&rdquo;
+        </div>
+      ) : null}
+      <div className="flex items-center justify-end border-t border-zinc-800 px-3 py-2">
         <button
           type="button"
           onClick={onCopy}
