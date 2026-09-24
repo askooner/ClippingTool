@@ -7,6 +7,7 @@ import {
 } from "@/app/actions/projects";
 import { AnalyzeProgress } from "@/components/analyze-progress";
 import { RenderProgress } from "@/components/render-progress";
+import { ShortcutsHelp } from "@/components/shortcuts-help";
 import { AutoPoller } from "@/components/auto-poller";
 import { AutoTrigger } from "@/components/auto-trigger";
 import { ClipsBoard, type BoardClip } from "@/components/clips-board";
@@ -35,16 +36,22 @@ export default async function ProjectPage({
 
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
-      <header className="flex items-center justify-between border-b border-zinc-900 px-6 py-4">
+      <header className="flex items-center justify-between border-b border-zinc-900 px-4 py-4 sm:px-6">
         <Link href="/dashboard" className="flex items-center gap-2 font-semibold">
           <div className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-500 font-bold">
             C
           </div>
           Clip Engine
         </Link>
-        <Link href="/dashboard" className="text-sm text-zinc-400 hover:text-white">
-          ← Back to dashboard
-        </Link>
+        <div className="flex items-center gap-3">
+          <ShortcutsHelp />
+          <Link
+            href="/dashboard"
+            className="text-sm text-zinc-400 hover:text-white"
+          >
+            ← Back to dashboard
+          </Link>
+        </div>
       </header>
 
       <AutoPoller status={project.status} />
@@ -149,7 +156,7 @@ async function BoardView({ projectId }: { projectId: string }) {
   const { data: clips } = await supabase
     .from("clips")
     .select(
-      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, pull_quote, selected, aspect_ratio, render_status, error_message, caption_x, caption_instagram, caption_youtube, caption_linkedin",
+      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, caption_x, caption_instagram, caption_youtube, caption_linkedin",
     )
     .eq("project_id", projectId)
     .order("candidate_index");

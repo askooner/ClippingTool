@@ -166,7 +166,7 @@ export async function startRender(
   // and hit render — we must not clobber the already-shipped ones.
   const { data: toRender } = await supabase
     .from("clips")
-    .select("id")
+    .select("id, style_locked")
     .eq("project_id", projectId)
     .eq("selected", true)
     .in("render_status", ["pending", "failed"]);
@@ -185,15 +185,27 @@ export async function startRender(
     .update({ status: "rendering", updated_at: new Date().toISOString() })
     .eq("id", projectId);
 
-  const clipUpdate: Record<string, unknown> = {
-    render_status: "pending",
-    error_message: null,
-  };
-  if (style?.aspect_ratio) clipUpdate.aspect_ratio = style.aspect_ratio;
-  if (style?.caption_style) clipUpdate.caption_style = style.caption_style;
+  // Reset status + error_message on ALL clips we're about to fire.
+  const allIds = toRender.map((c) => c.id);
+  await admin
+    .from("clips")
+    .update({ render_status: "pending", error_message: null })
+    .in("id", allIds);
 
-  const clipIds = toRender.map((c) => c.id);
-  await admin.from("clips").update(clipUpdate).in("id", clipIds);
+  // Apply the batch style ONLY to clips that aren't style-locked.
+  // Locked clips keep their per-clip override (set earlier via
+  // updateClipStyle).
+  if (style?.aspect_ratio || style?.caption_style) {
+    const unlockedIds = toRender
+      .filter((c) => !c.style_locked)
+      .map((c) => c.id);
+    if (unlockedIds.length > 0) {
+      const styleUpdate: Record<string, unknown> = {};
+      if (style.aspect_ratio) styleUpdate.aspect_ratio = style.aspect_ratio;
+      if (style.caption_style) styleUpdate.caption_style = style.caption_style;
+      await admin.from("clips").update(styleUpdate).in("id", unlockedIds);
+    }
+  }
 
   const result = await callModal(
     env.modal.renderUrl,
@@ -207,6 +219,40 @@ export async function startRender(
 
   revalidatePath(`/project/${projectId}`);
   return { ok: true, count: toRender.length };
+}
+
+/**
+ * Persist a per-clip style override. Sets style_locked=true so the
+ * next batch render doesn't clobber it. Passing `unlock: true`
+ * clears the lock and lets the batch style take over again.
+ */
+export async function updateClipStyle(
+  clipId: string,
+  style: {
+    aspect_ratio: string;
+    caption_style: Record<string, unknown>;
+  },
+  options: { unlock?: boolean } = {},
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const admin = createAdminClient();
+  const payload: Record<string, unknown> = {
+    aspect_ratio: style.aspect_ratio,
+    caption_style: style.caption_style,
+    style_locked: !options.unlock,
+  };
+  const { error } = await admin
+    .from("clips")
+    .update(payload)
+    .eq("id", clipId)
+    .eq("user_id", user.id);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
 }
 
 export async function toggleClipSelected(

@@ -9,6 +9,7 @@ import {
   startRender,
   toggleClipSelected,
   updateClipCaption,
+  updateClipStyle,
 } from "@/app/actions/projects";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
 import { StylePreview } from "@/components/style-preview";
@@ -26,6 +27,8 @@ export type BoardClip = {
   pull_quote: string | null;
   selected: boolean;
   aspect_ratio: string | null;
+  caption_style: Record<string, unknown> | null;
+  style_locked: boolean;
   render_status: string;
   error_message: string | null;
   caption_x: string | null;
@@ -145,6 +148,52 @@ export function ClipsBoard({
     );
   }
 
+  function saveClipStyle(clipId: string, next: RenderStyle) {
+    // Optimistic: mark this clip as locked + its style is `next`.
+    setClips((prev) =>
+      prev.map((c) =>
+        c.id === clipId
+          ? {
+              ...c,
+              style_locked: true,
+              aspect_ratio: next.aspect_ratio,
+              caption_style: next.caption_style as unknown as Record<
+                string,
+                unknown
+              >,
+            }
+          : c,
+      ),
+    );
+    startTransition(async () => {
+      await updateClipStyle(clipId, {
+        aspect_ratio: next.aspect_ratio,
+        caption_style: next.caption_style as unknown as Record<string, unknown>,
+      });
+    });
+  }
+
+  function unlockClipStyle(clipId: string) {
+    setClips((prev) =>
+      prev.map((c) =>
+        c.id === clipId ? { ...c, style_locked: false } : c,
+      ),
+    );
+    startTransition(async () => {
+      await updateClipStyle(
+        clipId,
+        {
+          aspect_ratio: style.aspect_ratio,
+          caption_style: style.caption_style as unknown as Record<
+            string,
+            unknown
+          >,
+        },
+        { unlock: true },
+      );
+    });
+  }
+
   async function onRender() {
     if (selectedCandidateCount === 0) return;
     setError(null);
@@ -200,6 +249,8 @@ export function ClipsBoard({
           videoUrl={signedUrls[focused.id]}
           style={style}
           onStyleChange={setStyle}
+          onClipStyleChange={(next) => saveClipStyle(focused.id, next)}
+          onClipStyleUnlock={() => unlockClipStyle(focused.id)}
           onCaptionChange={(cap) => updateCaption(focused.id, cap)}
           onToggle={(next) => toggle(focused.id, next)}
           disabled={rendering}
@@ -467,6 +518,8 @@ function MainPane({
   videoUrl,
   style,
   onStyleChange,
+  onClipStyleChange,
+  onClipStyleUnlock,
   onCaptionChange,
   onToggle,
   disabled,
@@ -475,6 +528,8 @@ function MainPane({
   videoUrl: string | undefined;
   style: RenderStyle;
   onStyleChange: (next: RenderStyle) => void;
+  onClipStyleChange: (next: RenderStyle) => void;
+  onClipStyleUnlock: () => void;
   onCaptionChange: (next: string) => void;
   onToggle: (next: boolean) => void;
   disabled: boolean;
@@ -484,6 +539,31 @@ function MainPane({
   // Open the style panel by default for first-time users so they
   // realize it's customizable. Remember the choice per browser.
   const [styleOpen, setStyleOpen] = useState<boolean>(true);
+
+  const scope: "batch" | "clip" = clip.style_locked ? "clip" : "batch";
+  const effectiveStyle: RenderStyle =
+    clip.style_locked && clip.caption_style
+      ? {
+          aspect_ratio:
+            (clip.aspect_ratio as RenderStyle["aspect_ratio"]) ??
+            style.aspect_ratio,
+          caption_style: {
+            ...style.caption_style,
+            ...(clip.caption_style as Partial<RenderStyle["caption_style"]>),
+          },
+        }
+      : style;
+
+  function onStyleEdit(next: RenderStyle) {
+    if (scope === "clip") onClipStyleChange(next);
+    else onStyleChange(next);
+  }
+
+  function onScopeChange(next: "batch" | "clip") {
+    if (next === scope) return;
+    if (next === "clip") onClipStyleChange(style);
+    else onClipStyleUnlock();
+  }
   useEffect(() => {
     try {
       const stored = window.localStorage.getItem("clipengine.styleOpen");
@@ -568,11 +648,13 @@ function MainPane({
     <div className="flex flex-col gap-4">
       {header}
       <StyleStrip
-        style={style}
-        onStyleChange={onStyleChange}
+        style={effectiveStyle}
+        onStyleChange={onStyleEdit}
         disabled={disabled}
         open={styleOpen}
         onOpenChange={setStyleOpen}
+        scope={scope}
+        onScopeChange={onScopeChange}
       />
       <CaptionEditor
         clipId={clip.id}
@@ -652,12 +734,16 @@ function StyleStrip({
   disabled,
   open,
   onOpenChange,
+  scope,
+  onScopeChange,
 }: {
   style: RenderStyle;
   onStyleChange: (next: RenderStyle) => void;
   disabled: boolean;
   open: boolean;
   onOpenChange: (next: boolean) => void;
+  scope: "batch" | "clip";
+  onScopeChange: (next: "batch" | "clip") => void;
 }) {
   const cs = style.caption_style;
   const summary = `${style.aspect_ratio} · ${cs.font} · ${cs.size_px}px · ${cs.position}`;
@@ -669,23 +755,71 @@ function StyleStrip({
         onClick={() => onOpenChange(!open)}
         className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left"
       >
-        <div>
+        <div className="min-w-0 flex-1">
           <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">
             Render style
           </div>
-          <div className="mt-0.5 text-sm text-zinc-200">{summary}</div>
+          <div className="mt-0.5 truncate text-sm text-zinc-200">{summary}</div>
         </div>
         <span className="text-xs text-zinc-500">
           {open ? "Hide" : "Edit"}
         </span>
       </button>
       {open ? (
-        <div className="grid gap-6 border-t border-zinc-800 p-4 md:grid-cols-[1fr_minmax(180px,220px)]">
-          <StylePanel style={style} onChange={onStyleChange} disabled={disabled} />
-          <StylePreview style={style} />
-        </div>
+        <>
+          <div className="flex flex-wrap items-center gap-3 border-t border-zinc-800 px-4 py-2 text-xs">
+            <span className="text-zinc-500">Apply to</span>
+            <div className="inline-flex rounded-md border border-zinc-800 bg-black p-0.5">
+              <ScopeChip
+                active={scope === "batch"}
+                onClick={() => onScopeChange("batch")}
+              >
+                All selected
+              </ScopeChip>
+              <ScopeChip
+                active={scope === "clip"}
+                onClick={() => onScopeChange("clip")}
+              >
+                Just this clip
+              </ScopeChip>
+            </div>
+            {scope === "clip" ? (
+              <span className="text-zinc-500">
+                Locked for this clip · batch style won&rsquo;t overwrite.
+              </span>
+            ) : null}
+          </div>
+          <div className="grid gap-6 border-t border-zinc-800 p-4 md:grid-cols-[1fr_minmax(180px,220px)]">
+            <StylePanel style={style} onChange={onStyleChange} disabled={disabled} />
+            <StylePreview style={style} />
+          </div>
+        </>
       ) : null}
     </div>
+  );
+}
+
+function ScopeChip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded px-2 py-1 text-xs font-medium transition ${
+        active
+          ? "bg-indigo-500 text-white"
+          : "text-zinc-300 hover:text-white"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
