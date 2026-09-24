@@ -74,9 +74,9 @@ heavy_image = (
     .pip_install(
         "faster-whisper>=1.0.3",
         # YouTube's anti-scrape moves fast; keep yt-dlp on the very
-        # latest release. force-reinstall in Modal image doesn't stick,
-        # but this pin bumps whenever we rebuild the image.
-        "yt-dlp>=2026.9.1",
+        # latest release. Bump this whenever a broken URL suggests
+        # yt-dlp needs a fresh cut.
+        "yt-dlp>=2026.8.19",
         "anthropic>=0.39.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
