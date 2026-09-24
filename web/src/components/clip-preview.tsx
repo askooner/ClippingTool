@@ -57,6 +57,30 @@ export function ClipPreview({
   >("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // User-tunable caption sync offset (seconds). Positive = captions
+  // appear earlier. Perception varies so we expose a small dial.
+  const [captionOffsetSec, setCaptionOffsetSec] = useState<number>(0.25);
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem("clipengine.captionOffset");
+      if (stored != null) {
+        const n = parseFloat(stored);
+        if (Number.isFinite(n)) setCaptionOffsetSec(n);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        "clipengine.captionOffset",
+        String(captionOffsetSec),
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [captionOffsetSec]);
 
   useEffect(() => {
     setStart(startSeconds);
@@ -181,6 +205,7 @@ export function ClipPreview({
               style={style}
               currentInClip={Math.max(0, current - start)}
               clipDuration={end - start}
+              leadOffset={captionOffsetSec}
             />
             <div className="pointer-events-none absolute inset-0 border-2 border-transparent">
               <AspectFrame aspect={aspectRatio} />
@@ -199,6 +224,8 @@ export function ClipPreview({
         onLoopChange={setLoopClip}
         saveState={saveState}
         saveError={saveError}
+        captionOffsetSec={captionOffsetSec}
+        onCaptionOffsetChange={setCaptionOffsetSec}
       />
       {!hasLiveCaptions ? (
         <div className="rounded border border-amber-800/50 bg-amber-950/20 px-3 py-2 text-[11px] text-amber-300/90">
@@ -291,6 +318,11 @@ type TimedChunk = { text: string; start: number; end: number };
  * (preferred: each word gets its actual whisper start/end) or a
  * fallback pull-quote spread across the clip duration. Grouped into
  * `chunkSize` word chunks for TikTok-style burn.
+ *
+ * Word timings within a segment are proportional to character count
+ * (rough proxy for speech duration) rather than a naive equal-split.
+ * "and so I" and "understood" no longer get the same slot — captions
+ * track speech much better in the preview.
  */
 function buildTimedChunks(
   segments: Array<{ start: number; end: number; text: string }> | null,
@@ -301,30 +333,39 @@ function buildTimedChunks(
   const size = Math.max(1, chunkSize);
   const words: Array<{ word: string; start: number; end: number }> = [];
 
+  const distributeWithinSegment = (
+    ws: string[],
+    segStart: number,
+    segEnd: number,
+  ) => {
+    const dur = Math.max(0.05, segEnd - segStart);
+    // Slight length floor: single-char words shouldn't collapse to
+    // nothing. Add 1 to every char count so "I" ≈ 2 units, "text"
+    // ≈ 5 units, keeping "I" from getting a 20ms slot.
+    const weights = ws.map((w) => Math.max(2, w.length + 1));
+    const total = weights.reduce((a, b) => a + b, 0);
+    let cursor = segStart;
+    for (let i = 0; i < ws.length; i++) {
+      const share = (weights[i] / total) * dur;
+      words.push({
+        word: ws[i],
+        start: cursor,
+        end: cursor + share,
+      });
+      cursor += share;
+    }
+  };
+
   if (segments && segments.length > 0) {
     for (const seg of segments) {
       const ws = seg.text.split(/\s+/).filter(Boolean);
       if (ws.length === 0) continue;
-      const per = (seg.end - seg.start) / ws.length;
-      for (let i = 0; i < ws.length; i++) {
-        words.push({
-          word: ws[i],
-          start: seg.start + i * per,
-          end: seg.start + (i + 1) * per,
-        });
-      }
+      distributeWithinSegment(ws, seg.start, seg.end);
     }
   } else {
     const ws = (fallbackText || "").split(/\s+/).filter(Boolean);
     if (ws.length === 0 || clipDuration <= 0) return [];
-    const per = clipDuration / ws.length;
-    for (let i = 0; i < ws.length; i++) {
-      words.push({
-        word: ws[i],
-        start: i * per,
-        end: (i + 1) * per,
-      });
-    }
+    distributeWithinSegment(ws, 0, clipDuration);
   }
 
   const chunks: TimedChunk[] = [];
@@ -345,12 +386,14 @@ function CaptionOverlay({
   style,
   currentInClip,
   clipDuration,
+  leadOffset,
 }: {
   pullQuote: string | null;
   segments: Array<{ start: number; end: number; text: string }> | null;
   style: RenderStyle;
   currentInClip: number;
   clipDuration: number;
+  leadOffset: number;
 }) {
   const cs = style.caption_style;
   const hasLive = !!segments && segments.length > 0;
@@ -364,9 +407,10 @@ function CaptionOverlay({
     [hasLive, segments, clipDuration, cs.words_per_chunk],
   );
 
-  // Small lead-time offset to compensate for YT iframe API polling
-  // (100ms) + render lag. 150ms feels closer to real speech.
-  const LEAD = 0.15;
+  // User-tunable lead-time offset (default 250ms). Positive means
+  // captions appear earlier than the raw whisper timestamp — useful
+  // to compensate for YT iframe polling + browser render lag.
+  const LEAD = leadOffset;
 
   let chunk = "";
   if (hasLive) {
@@ -452,6 +496,8 @@ function TransportBar({
   onLoopChange,
   saveState,
   saveError,
+  captionOffsetSec,
+  onCaptionOffsetChange,
 }: {
   current: number;
   start: number;
@@ -462,8 +508,11 @@ function TransportBar({
   onLoopChange: (next: boolean) => void;
   saveState: "idle" | "saving" | "saved" | "error";
   saveError: string | null;
+  captionOffsetSec: number;
+  onCaptionOffsetChange: (next: number) => void;
 }) {
   const duration = end - start;
+  const offsetMs = Math.round(captionOffsetSec * 1000);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
       <div className="flex items-center gap-2">
@@ -491,7 +540,7 @@ function TransportBar({
           </span>
         </span>
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <label className="flex cursor-pointer items-center gap-1.5 text-zinc-400 hover:text-white">
           <input
             type="checkbox"
@@ -501,6 +550,38 @@ function TransportBar({
           />
           Loop clip
         </label>
+        <div className="flex items-center gap-1 rounded border border-zinc-800 bg-black px-2 py-0.5">
+          <span className="text-[10px] uppercase tracking-wide text-zinc-500">
+            Cap sync
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              onCaptionOffsetChange(
+                Math.max(-0.5, Math.round((captionOffsetSec - 0.05) * 100) / 100),
+              )
+            }
+            className="rounded px-1 font-mono text-[11px] text-zinc-300 hover:text-white"
+            title="Delay captions 50ms"
+          >
+            −
+          </button>
+          <span className="min-w-[36px] text-center font-mono text-[11px] text-zinc-200">
+            {offsetMs >= 0 ? `+${offsetMs}` : offsetMs}ms
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              onCaptionOffsetChange(
+                Math.min(1, Math.round((captionOffsetSec + 0.05) * 100) / 100),
+              )
+            }
+            className="rounded px-1 font-mono text-[11px] text-zinc-300 hover:text-white"
+            title="Advance captions 50ms"
+          >
+            +
+          </button>
+        </div>
         <span
           className={`text-[11px] ${
             saveState === "error" ? "text-red-400" : "text-zinc-600"
