@@ -75,8 +75,10 @@ heavy_image = (
         "faster-whisper>=1.0.3",
         # YouTube's anti-scrape moves fast; keep yt-dlp on the very
         # latest release. Bump this whenever a broken URL suggests
-        # yt-dlp needs a fresh cut.
-        "yt-dlp>=2026.8.19",
+        # yt-dlp needs a fresh cut. The floor here just forces
+        # Modal's pip mirror to pull the latest available cut on a
+        # rebuild — pip picks the newest that matches.
+        "yt-dlp>=2026.9.5",
         "anthropic>=0.39.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
@@ -645,14 +647,19 @@ _YTDLP_UA = (
 def _yt_dlp_base_args() -> list[str]:
     return [
         "yt-dlp",
-        # Player client fanout, ordered by the ones currently most
-        # reliable against YouTube's PO Token / SABR-only rollout:
-        # - tv (Roku): serves formats without PO Token (as of 2026)
-        # - web_safari: fallback that sometimes bypasses the check
-        # - default, ios, mweb, web_creator: last-ditch attempts
-        # We drop tv_embedded (yt-dlp now marks it "unsupported").
+        # Player client fanout, updated per YouTube's latest PO
+        # Token / SABR-only tightening:
+        # - web_safari: often bypasses the PO Token check right now
+        # - default: latest yt-dlp resolves PO Token internally for
+        #   this client on modern builds
+        # - tv (Roku): used to be reliable, still sometimes works
+        # - ios / mweb / web_creator: last-ditch attempts
+        # `formats=missing_pot` tells yt-dlp to accept formats even
+        # when it can't fetch a PO Token — some clients serve
+        # playable streams anyway; without this flag they'd get
+        # filtered out and we'd 403.
         "--extractor-args",
-        "youtube:player_client=tv,web_safari,default,ios,mweb,web_creator",
+        "youtube:player_client=web_safari,default,tv,ios,mweb,web_creator;formats=missing_pot",
         "--user-agent", _YTDLP_UA,
         "--remote-components", "ejs:github",
         "--no-check-certificate",
