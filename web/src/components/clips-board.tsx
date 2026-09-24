@@ -668,17 +668,25 @@ function MainPane({
       <FailureBox clipId={clip.id} errorMessage={clip.error_message} />
     ) : null;
 
-  // Rendered layout: rendered video on the LEFT, style + caption
-  // + fidelity on the RIGHT. Fully editable — change fonts, colors,
-  // position, aspect, whatever, then hit "Re-render with changes"
-  // to bake a new MP4 without going back to the candidate list.
+  // Rendered layout: rendered video (or live editor preview) on
+  // the LEFT, style + caption + fidelity on the RIGHT. Fully
+  // editable — change fonts, colors, position, aspect, whatever,
+  // preview it in real time on the source, then hit "Re-render
+  // with changes" to bake a new MP4.
   if (rendered) {
     return (
       <div className="flex flex-col gap-4">
         {header}
-        <div className="grid gap-6 lg:grid-cols-[minmax(280px,380px)_1fr]">
+        <div className="grid gap-6 lg:grid-cols-[minmax(320px,440px)_1fr]">
           <div className="lg:sticky lg:top-4 lg:self-start">
-            <VideoPane videoUrl={videoUrl} />
+            <RenderedLeftPane
+              videoUrl={videoUrl}
+              preview={preview}
+              clip={clip}
+              effectiveStyle={effectiveStyle}
+              onRangeChange={onRangeChange}
+              disabled={disabled}
+            />
           </div>
           <div className="flex min-h-0 flex-col gap-3">
             <StyleStrip
@@ -1187,6 +1195,106 @@ function FidelityPanel({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function RenderedLeftPane({
+  videoUrl,
+  preview,
+  clip,
+  effectiveStyle,
+  onRangeChange,
+  disabled,
+}: {
+  videoUrl: string | undefined;
+  preview: {
+    kind: "youtube_url" | "upload";
+    source_ref: string;
+    url: string | null;
+  } | null;
+  clip: BoardClip;
+  effectiveStyle: RenderStyle;
+  onRangeChange: (start: number, end: number) => void;
+  disabled: boolean;
+}) {
+  // Default to the finished render since that's what most users
+  // land on the done view to look at. Edit → they flip to preview.
+  const [mode, setMode] = useState<"render" | "preview">("render");
+
+  // If user has diverged the style from what was actually rendered,
+  // nudge them into preview mode automatically.
+  const renderedStyleKey = JSON.stringify({
+    aspect: clip.aspect_ratio,
+    caption: clip.caption_style ?? {},
+  });
+  const currentStyleKey = JSON.stringify({
+    aspect: effectiveStyle.aspect_ratio,
+    caption: effectiveStyle.caption_style,
+  });
+  const dirty = renderedStyleKey !== currentStyleKey;
+  useEffect(() => {
+    if (dirty) setMode("preview");
+  }, [dirty]);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="inline-flex self-start rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+        <ViewChip active={mode === "render"} onClick={() => setMode("render")}>
+          Current render
+        </ViewChip>
+        <ViewChip
+          active={mode === "preview"}
+          onClick={() => setMode("preview")}
+        >
+          Preview edits {dirty ? "•" : ""}
+        </ViewChip>
+      </div>
+      {mode === "render" ? (
+        <VideoPane videoUrl={videoUrl} />
+      ) : preview ? (
+        <ClipPreview
+          clipId={clip.id}
+          sourceKind={preview.kind}
+          sourceRef={preview.source_ref}
+          uploadUrl={preview.url}
+          startSeconds={clip.start_seconds}
+          endSeconds={clip.end_seconds}
+          pullQuote={clip.pull_quote}
+          transcriptSegments={clip.transcript_segments}
+          style={effectiveStyle}
+          onRangeChange={onRangeChange}
+          disabled={disabled}
+        />
+      ) : (
+        <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-6 text-center text-sm text-zinc-500">
+          Loading source preview…
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ViewChip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded px-3 py-1 text-xs font-medium transition ${
+        active
+          ? "bg-indigo-500 text-white"
+          : "text-zinc-400 hover:text-white"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
