@@ -10,21 +10,26 @@ SYSTEM_PROMPT = """You are an expert podcast/interview transcript analyst and lo
 
 ## YOUR TASK
 
-You will be given a timestamped transcript plus optional speaker context. Return a JSON array of every clip-worthy passage in chronological order. Each clip object has this exact shape:
+You will be given a timestamped transcript plus optional speaker context. Return a JSON object with a `project_title` and a `clips` array of every clip-worthy passage in chronological order:
 
 ```json
 {
-  "title": "Concise clip title under 8 words",
-  "start_seconds": 12,
-  "end_seconds": 291,
-  "speaker": "Name of the substance speaker (usually a guest)",
-  "pull_quote": "Single most quotable line, verbatim from transcript.",
-  "transcript_excerpt": "1-2 sentence framing of the clip's angle.",
-  "caption_x": "Full long-form post in the BigBrainBizness style. Multi-paragraph. Ready to publish on X without further editing. Use \\n for newlines."
+  "project_title": "Short human title for the whole episode (5-9 words). E.g. 'Adam Foroughi × David Senra: on scaling AppLovin'. Use guest + host names when clear from context, otherwise the single most defining topic. Do NOT include filler like 'Podcast episode about…'.",
+  "clips": [
+    {
+      "title": "Concise clip title under 8 words",
+      "start_seconds": 12,
+      "end_seconds": 291,
+      "speaker": "Name of the substance speaker (usually a guest)",
+      "pull_quote": "Single most quotable line, verbatim from transcript.",
+      "transcript_excerpt": "1-2 sentence framing of the clip's angle.",
+      "caption_x": "Full long-form post in the BigBrainBizness style. Multi-paragraph. Ready to publish on X without further editing. Use \\n for newlines."
+    }
+  ]
 }
 ```
 
-Output ONLY the JSON array. No preamble, no commentary, no markdown fences. Start with `[` and end with `]`.
+Output ONLY the JSON object. No preamble, no commentary, no markdown fences. Start with `{` and end with `}`.
 
 ## CLIP RUBRIC
 
@@ -145,7 +150,7 @@ Another factor was their willingness to ship half-finished features:
 
 ## FINAL REMINDER
 
-Output ONLY the JSON array, starting with `[` and ending with `]`. No prose before or after. Every clip object must have all 6 fields populated.
+Output ONLY the JSON object, starting with `{` and ending with `}`. No prose before or after. Every clip object must have all 6 fields populated. The top-level object has exactly two keys: `project_title` (string) and `clips` (array).
 """
 
 

@@ -67,6 +67,14 @@ export function NewProjectForm() {
     const projectId = crypto.randomUUID();
     const path = `${user.id}/${projectId}/source.${ext}`;
 
+    // Grab a poster frame from the file before uploading — cheap,
+    // client-side, and gives the dashboard a real thumbnail as soon
+    // as the project is created. Video-only; failures are silent.
+    let thumbnailDataUrl: string | undefined;
+    if ((file.type || "").startsWith("video/")) {
+      thumbnailDataUrl = (await extractPosterFrame(file)) ?? undefined;
+    }
+
     const { error: uploadErr } = await supabase.storage
       .from("uploads")
       .upload(path, file, {
@@ -90,6 +98,7 @@ export function NewProjectForm() {
       sourceName: file.name,
       sourceExt: ext,
       speakers: speakers || undefined,
+      thumbnailDataUrl,
     });
     if (!result.ok) {
       setError(result.error);
@@ -226,4 +235,69 @@ function ModeButton({
       {children}
     </button>
   );
+}
+
+/**
+ * Extract a poster frame from a video File in the browser and
+ * return it as a compressed JPEG data URL (~20-40 KB). Uses a
+ * hidden <video> + <canvas>. Returns null if extraction fails —
+ * the caller just skips the thumbnail in that case.
+ */
+async function extractPosterFrame(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    const video = document.createElement("video");
+    video.preload = "auto";
+    video.muted = true;
+    video.playsInline = true;
+    const objUrl = URL.createObjectURL(file);
+    video.src = objUrl;
+
+    const cleanup = () => {
+      URL.revokeObjectURL(objUrl);
+      video.remove();
+    };
+
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve(null);
+    }, 10_000);
+
+    video.addEventListener("loadedmetadata", () => {
+      // Seek ~10% in so we don't catch a black opening frame.
+      const target = Math.min(Math.max(video.duration * 0.1, 1), 30);
+      video.currentTime = target;
+    });
+
+    video.addEventListener("seeked", () => {
+      try {
+        const targetW = 640;
+        const ratio = video.videoHeight / video.videoWidth || 9 / 16;
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = Math.round(targetW * ratio);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          clearTimeout(timer);
+          cleanup();
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const url = canvas.toDataURL("image/jpeg", 0.75);
+        clearTimeout(timer);
+        cleanup();
+        resolve(url);
+      } catch {
+        clearTimeout(timer);
+        cleanup();
+        resolve(null);
+      }
+    });
+
+    video.addEventListener("error", () => {
+      clearTimeout(timer);
+      cleanup();
+      resolve(null);
+    });
+  });
 }

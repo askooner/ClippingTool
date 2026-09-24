@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { logout } from "@/app/actions/auth";
+import { backfillUrlProjectMeta } from "@/app/actions/projects";
 import { createClient } from "@/lib/supabase/server";
 
 type ProjectRow = {
@@ -31,6 +32,25 @@ export default async function DashboardPage() {
     .limit(50);
 
   const rows = (projects ?? []) as ProjectRow[];
+
+  // Best-effort backfill: fetch missing title/thumbnail via oEmbed
+  // for any URL project that predates the create-time fetch. The
+  // helper is idempotent so pages with everything filled skip work.
+  const patches = await backfillUrlProjectMeta(
+    rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      thumbnail_url: r.thumbnail_url,
+      source_kind: r.source_kind,
+      source_ref: r.source_ref,
+    })),
+  );
+  for (const r of rows) {
+    const patch = patches[r.id];
+    if (!patch) continue;
+    if (patch.title) r.title = patch.title;
+    if (patch.thumbnail) r.thumbnail_url = patch.thumbnail;
+  }
 
   const totalProjects = rows.length;
   const totalCandidates = rows.reduce(

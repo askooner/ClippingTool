@@ -193,15 +193,26 @@ def analyze_project(project_id: str) -> dict:
             print(f"[{project_id}] transcript: {len(transcript)} chars · {len(segments)} segments")
 
             speakers_note = _format_speakers(project.get("speakers"))
-            clips = _call_claude(transcript, speakers_note)
-            print(f"[{project_id}] Claude returned {len(clips)} candidates")
+            project_title, clips = _call_claude(transcript, speakers_note)
+            print(
+                f"[{project_id}] Claude returned {len(clips)} candidates · "
+                f"project_title={project_title!r}"
+            )
 
             _insert_clips(sb, project_id, user_id, clips, segments)
-            sb.table("projects").update({
+
+            update_payload: dict = {
                 "status": "awaiting_selection",
                 "duration_secs": int(duration_secs),
                 "updated_at": _now_iso(),
-            }).eq("id", project_id).execute()
+            }
+            # Only fill title if the user didn't set one and oEmbed
+            # didn't either — never clobber an existing title.
+            if project_title and not (project.get("title") or "").strip():
+                update_payload["title"] = project_title[:200]
+            sb.table("projects").update(update_payload).eq(
+                "id", project_id
+            ).execute()
             print(f"[{project_id}] analyze done")
             return {"project_id": project_id, "clips_count": len(clips)}
 
@@ -958,7 +969,11 @@ def _format_speakers(speakers: Any) -> str | None:
     return str(speakers)
 
 
-def _call_claude(transcript: str, speakers_note: str | None) -> list[dict]:
+def _call_claude(
+    transcript: str, speakers_note: str | None
+) -> tuple[str | None, list[dict]]:
+    """Returns (project_title, clips). project_title may be None if
+    Claude returned the older array-only shape."""
     from anthropic import Anthropic
 
     client = Anthropic()
@@ -973,17 +988,37 @@ def _call_claude(transcript: str, speakers_note: str | None) -> list[dict]:
     return _parse_clip_json(text)
 
 
-def _parse_clip_json(raw: str) -> list[dict]:
+def _parse_clip_json(raw: str) -> tuple[str | None, list[dict]]:
     raw = re.sub(r"^```(?:json)?\s*", "", raw)
     raw = re.sub(r"\s*```$", "", raw)
+
+    # Prefer the new object shape { project_title, clips: [...] }
+    obj_start = raw.find("{")
+    obj_end = raw.rfind("}")
+    if obj_start != -1 and obj_end > obj_start:
+        try:
+            parsed = json.loads(raw[obj_start : obj_end + 1])
+            if isinstance(parsed, dict) and isinstance(parsed.get("clips"), list):
+                title = parsed.get("project_title")
+                if isinstance(title, str):
+                    title = title.strip() or None
+                else:
+                    title = None
+                return title, parsed["clips"]
+        except json.JSONDecodeError:
+            pass  # fall through to array parse
+
+    # Legacy: Claude returned a bare array.
     start = raw.find("[")
     end = raw.rfind("]")
     if start == -1 or end == -1 or end <= start:
-        raise RuntimeError(f"Claude did not return a JSON array. Got: {raw[:400]}")
+        raise RuntimeError(
+            f"Claude did not return valid JSON. Got: {raw[:400]}"
+        )
     clips = json.loads(raw[start : end + 1])
     if not isinstance(clips, list):
         raise RuntimeError("Parsed JSON is not an array")
-    return clips
+    return None, clips
 
 
 def _insert_clips(

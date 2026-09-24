@@ -21,6 +21,7 @@ export type CreateProjectInput =
       sourceName?: string; // original filename before we normalized to source.ext
       sourceExt: string;
       speakers?: string;
+      thumbnailDataUrl?: string; // client-extracted poster frame, data URL
     };
 
 export type CreateProjectResult =
@@ -83,6 +84,7 @@ export async function createProject(
       title: input.title || fallbackTitle || null,
       source_kind: "upload",
       source_ref: sourcePath,
+      thumbnail_url: input.thumbnailDataUrl || null,
       speakers: speakersJsonb,
       status: "pending",
     });
@@ -396,6 +398,58 @@ function isLikelyUrl(s: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Backfill title + thumbnail for old URL projects that predate our
+ * create-time oEmbed fetch. Idempotent: skips projects that already
+ * have both fields. Bounded per project so a slow endpoint can't
+ * hang the dashboard.
+ */
+export async function backfillUrlProjectMeta(
+  projects: Array<{
+    id: string;
+    title: string | null;
+    thumbnail_url: string | null;
+    source_kind: string;
+    source_ref: string;
+  }>,
+): Promise<Record<string, { title: string | null; thumbnail: string | null }>> {
+  const need = projects.filter(
+    (p) =>
+      p.source_kind === "youtube_url" &&
+      (!p.title || !p.title.trim() || !p.thumbnail_url),
+  );
+  if (need.length === 0) return {};
+
+  const results = await Promise.all(
+    need.map(async (p) => {
+      const meta = await fetchOembedMeta(p.source_ref);
+      return { id: p, meta };
+    }),
+  );
+
+  // Persist. Use admin client so we don't fight RLS during a
+  // best-effort background write.
+  const admin = createAdminClient();
+  const updates: Record<
+    string,
+    { title: string | null; thumbnail: string | null }
+  > = {};
+  await Promise.all(
+    results.map(async ({ id, meta }) => {
+      const patch: Record<string, string> = {};
+      if (!id.title && meta.title) patch.title = meta.title;
+      if (!id.thumbnail_url && meta.thumbnail) patch.thumbnail_url = meta.thumbnail;
+      if (Object.keys(patch).length === 0) return;
+      await admin.from("projects").update(patch).eq("id", id.id);
+      updates[id.id] = {
+        title: patch.title ?? id.title,
+        thumbnail: patch.thumbnail_url ?? id.thumbnail_url,
+      };
+    }),
+  );
+  return updates;
 }
 
 /**
