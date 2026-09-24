@@ -87,6 +87,7 @@ export function NewProjectForm() {
       kind: "upload",
       projectId,
       title: title || undefined,
+      sourceName: file.name,
       sourceExt: ext,
       speakers: speakers || undefined,
     });

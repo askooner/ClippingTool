@@ -18,6 +18,7 @@ export type CreateProjectInput =
       kind: "upload";
       projectId: string;
       title?: string;
+      sourceName?: string; // original filename before we normalized to source.ext
       sourceExt: string;
       speakers?: string;
     };
@@ -46,13 +47,21 @@ export async function createProject(
     if (!isLikelyUrl(url)) {
       return { ok: false, error: "That doesn't look like a valid URL." };
     }
+
+    // Free YouTube-friendly title + thumbnail — no auth. If the URL
+    // isn't YouTube (or oEmbed fails), we fall back to whatever the
+    // user typed. Never blocks the create; a 500ms timeout keeps the
+    // form snappy if oEmbed is slow.
+    const meta = await fetchOembedMeta(url);
+
     const { data, error } = await supabase
       .from("projects")
       .insert({
         user_id: user.id,
-        title: input.title || null,
+        title: input.title || meta.title || null,
         source_kind: "youtube_url",
         source_ref: url,
+        thumbnail_url: meta.thumbnail || null,
         speakers: speakersJsonb,
         status: "pending",
       })
@@ -62,10 +71,16 @@ export async function createProject(
     projectId = data.id;
   } else {
     const sourcePath = `${user.id}/${input.projectId}/source.${input.sourceExt}`;
+    // Prefer the user-typed title, then the uploaded file's original
+    // name (stripped of extension). Nobody wants "source.mp4" in
+    // their dashboard.
+    const fallbackTitle = input.sourceName
+      ? input.sourceName.replace(/\.[^.]+$/, "")
+      : null;
     const { error } = await supabase.from("projects").insert({
       id: input.projectId,
       user_id: user.id,
-      title: input.title || null,
+      title: input.title || fallbackTitle || null,
       source_kind: "upload",
       source_ref: sourcePath,
       speakers: speakersJsonb,
@@ -380,6 +395,42 @@ function isLikelyUrl(s: string): boolean {
     return u.protocol === "http:" || u.protocol === "https:";
   } catch {
     return false;
+  }
+}
+
+/**
+ * Fetch title + thumbnail from YouTube (and Vimeo) via oEmbed. No
+ * auth, no API key, no proxy needed — this is a public endpoint.
+ * Bounded to 800ms so a slow oEmbed never blocks the form.
+ */
+async function fetchOembedMeta(
+  url: string,
+): Promise<{ title: string | null; thumbnail: string | null }> {
+  const empty = { title: null, thumbnail: null };
+  let endpoint: string | null = null;
+  if (/(?:youtube\.com|youtu\.be)/i.test(url)) {
+    endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
+  } else if (/vimeo\.com/i.test(url)) {
+    endpoint = `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(url)}`;
+  }
+  if (!endpoint) return empty;
+
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 800);
+    const res = await fetch(endpoint, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return empty;
+    const data = (await res.json()) as {
+      title?: string;
+      thumbnail_url?: string;
+    };
+    return {
+      title: data.title?.trim() || null,
+      thumbnail: data.thumbnail_url || null,
+    };
+  } catch {
+    return empty;
   }
 }
 
