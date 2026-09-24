@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { createProject } from "@/app/actions/projects";
 import { createClient } from "@/lib/supabase/client";
@@ -21,6 +21,61 @@ export function NewProjectForm() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
+
+  const [urlPreview, setUrlPreview] = useState<{
+    title: string;
+    thumbnail: string;
+    author?: string;
+  } | null>(null);
+  const [filePreview, setFilePreview] = useState<string | null>(null);
+
+  // Debounce URL preview lookup — only fetch when the URL stops
+  // changing for 400ms and looks like a URL.
+  useEffect(() => {
+    if (mode !== "url") return;
+    setUrlPreview(null);
+    const clean = url.trim();
+    if (!clean) return;
+    if (!/^https?:\/\//.test(clean)) return;
+    const isYT = /(?:youtube\.com|youtu\.be)/i.test(clean);
+    const isVimeo = /vimeo\.com/i.test(clean);
+    if (!isYT && !isVimeo) return;
+
+    const t = setTimeout(async () => {
+      try {
+        const endpoint = isYT
+          ? `https://www.youtube.com/oembed?url=${encodeURIComponent(clean)}&format=json`
+          : `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(clean)}`;
+        const res = await fetch(endpoint);
+        if (!res.ok) return;
+        const data = await res.json();
+        setUrlPreview({
+          title: data.title ?? "",
+          thumbnail: data.thumbnail_url ?? "",
+          author: data.author_name,
+        });
+      } catch {
+        /* silent */
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [url, mode]);
+
+  // File preview: extract a frame the moment the user picks a
+  // video, so they see a real thumbnail before uploading.
+  useEffect(() => {
+    setFilePreview(null);
+    if (!file) return;
+    if (!(file.type || "").startsWith("video/")) return;
+    let cancelled = false;
+    extractPosterFrame(file).then((url) => {
+      if (!cancelled) setFilePreview(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [file]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -67,11 +122,10 @@ export function NewProjectForm() {
     const projectId = crypto.randomUUID();
     const path = `${user.id}/${projectId}/source.${ext}`;
 
-    // Grab a poster frame from the file before uploading — cheap,
-    // client-side, and gives the dashboard a real thumbnail as soon
-    // as the project is created. Video-only; failures are silent.
-    let thumbnailDataUrl: string | undefined;
-    if ((file.type || "").startsWith("video/")) {
+    // We may already have extracted a poster for the preview —
+    // reuse it. Otherwise, re-extract just before upload.
+    let thumbnailDataUrl: string | undefined = filePreview ?? undefined;
+    if (!thumbnailDataUrl && (file.type || "").startsWith("video/")) {
       thumbnailDataUrl = (await extractPosterFrame(file)) ?? undefined;
     }
 
@@ -108,88 +162,143 @@ export function NewProjectForm() {
     router.push(`/project/${result.projectId}`);
   }
 
+  const hasSource = mode === "url" ? !!url.trim() : !!file;
+
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-6">
-      <div className="flex gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-1">
-        <ModeButton active={mode === "url"} onClick={() => setMode("url")}>
+      {/* Mode toggle */}
+      <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-1">
+        <SegButton active={mode === "url"} onClick={() => setMode("url")}>
           Paste URL
-        </ModeButton>
-        <ModeButton active={mode === "upload"} onClick={() => setMode("upload")}>
+        </SegButton>
+        <SegButton active={mode === "upload"} onClick={() => setMode("upload")}>
           Upload file
-        </ModeButton>
+        </SegButton>
       </div>
 
+      {/* Source input */}
       <div>
-        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-          Episode title <span className="text-zinc-500">(optional)</span>
-        </label>
-        <input
-          type="text"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="e.g. Adam Foroughi × David Senra"
-          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder:text-zinc-500 focus:border-indigo-400 focus:outline-none"
-          disabled={busy}
-        />
-      </div>
+        <div hidden={mode !== "url"}>
+          <input
+            type="url"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://youtube.com/watch?v=…"
+            className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-4 py-3 text-base text-white placeholder:text-zinc-600 focus:border-indigo-400 focus:outline-none"
+            disabled={busy || mode !== "url"}
+            autoFocus
+          />
+          <p className="mt-2 text-xs text-zinc-500">
+            YouTube, Vimeo, or any direct video URL.
+          </p>
+        </div>
 
-      <div>
-        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-          Who's in the video?{" "}
-          <span className="text-zinc-500">(optional, improves captions)</span>
-        </label>
-        <textarea
-          value={speakers}
-          onChange={(e) => setSpeakers(e.target.value)}
-          placeholder="e.g. Adam Foroughi (Founder/CEO, AppLovin) and David Senra (host, Founders podcast)"
-          rows={2}
-          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder:text-zinc-500 focus:border-indigo-400 focus:outline-none"
-          disabled={busy}
-        />
-      </div>
-
-      {/*
-        Always render both inputs; hide the inactive one with `hidden`.
-        React reconciles each input to itself across renders, so neither
-        goes from controlled to uncontrolled when the mode switches.
-      */}
-      <div hidden={mode !== "url"}>
-        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-          Video URL
-        </label>
-        <input
-          type="url"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://youtube.com/watch?v=..."
-          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder:text-zinc-500 focus:border-indigo-400 focus:outline-none"
-          disabled={busy || mode !== "url"}
-        />
-        <p className="mt-2 text-xs text-zinc-500">
-          YouTube, Vimeo, or any direct video URL.
-        </p>
-      </div>
-
-      <div hidden={mode !== "upload"}>
-        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-          Video file
-        </label>
-        <input
-          type="file"
-          accept="video/*,audio/*"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          className="block w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-300 file:mr-4 file:rounded file:border-0 file:bg-indigo-500 file:px-3 file:py-1.5 file:text-white hover:file:bg-indigo-400"
-          disabled={busy || mode !== "upload"}
-        />
-        <p className="mt-2 text-xs text-zinc-500">
-          MP4, MOV, MP3 — up to 5 GB.
-        </p>
-        {progress !== null ? (
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-            <div
-              className="h-full bg-indigo-500 transition-all"
-              style={{ width: `${progress}%` }}
+        <div hidden={mode !== "upload"}>
+          <label
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-8 text-center transition ${
+              file
+                ? "border-zinc-700 bg-zinc-950"
+                : "border-zinc-800 bg-zinc-950 hover:border-zinc-600"
+            }`}
+          >
+            <input
+              type="file"
+              accept="video/*,audio/*"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="hidden"
+              disabled={busy || mode !== "upload"}
             />
+            {file ? (
+              <div className="flex flex-col items-center gap-1">
+                <span className="text-sm font-medium text-white">
+                  {file.name}
+                </span>
+                <span className="text-xs text-zinc-500">
+                  {(file.size / (1024 * 1024)).toFixed(1)} MB · click to change
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-1">
+                <span className="text-sm font-medium text-zinc-300">
+                  Click to pick a video file
+                </span>
+                <span className="text-xs text-zinc-500">
+                  MP4, MOV, MP3 — up to 5 GB
+                </span>
+              </div>
+            )}
+          </label>
+          {progress !== null ? (
+            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+              <div
+                className="h-full bg-indigo-500 transition-all"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Live preview when we have something to preview */}
+      {mode === "url" && urlPreview ? (
+        <SourcePreview
+          thumbnail={urlPreview.thumbnail}
+          title={urlPreview.title}
+          subtitle={urlPreview.author}
+        />
+      ) : null}
+      {mode === "upload" && filePreview && file ? (
+        <SourcePreview
+          thumbnail={filePreview}
+          title={file.name.replace(/\.[^.]+$/, "")}
+          subtitle={`${(file.size / (1024 * 1024)).toFixed(1)} MB`}
+        />
+      ) : null}
+
+      {/* Optional details, collapsed by default */}
+      <div>
+        <button
+          type="button"
+          onClick={() => setShowDetails((prev) => !prev)}
+          className="flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-white"
+        >
+          <span
+            className={`inline-block transition ${
+              showDetails ? "rotate-90" : ""
+            }`}
+          >
+            ›
+          </span>
+          {showDetails ? "Hide details" : "Add title & speakers (optional)"}
+        </button>
+        {showDetails ? (
+          <div className="mt-3 flex flex-col gap-4 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+                Episode title
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Leave blank — we'll pick one from the source"
+                className="w-full rounded-md border border-zinc-800 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:border-indigo-400 focus:outline-none"
+                disabled={busy}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+                Who&rsquo;s in the video?
+              </label>
+              <textarea
+                value={speakers}
+                onChange={(e) => setSpeakers(e.target.value)}
+                placeholder="Guest name, host, role — improves caption fidelity"
+                rows={2}
+                className="w-full rounded-md border border-zinc-800 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:border-indigo-400 focus:outline-none"
+                disabled={busy}
+              />
+            </div>
           </div>
         ) : null}
       </div>
@@ -202,20 +311,50 @@ export function NewProjectForm() {
 
       <button
         type="submit"
-        disabled={busy}
-        className="rounded-md bg-indigo-500 px-4 py-2.5 font-medium text-white transition hover:bg-indigo-400 disabled:opacity-60"
+        disabled={busy || !hasSource}
+        className="rounded-md bg-indigo-500 px-4 py-3 text-base font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {busy
           ? mode === "upload" && progress !== null && progress < 100
             ? "Uploading…"
             : "Creating…"
-          : "Find clips"}
+          : "Find clips →"}
       </button>
     </form>
   );
 }
 
-function ModeButton({
+function SourcePreview({
+  thumbnail,
+  title,
+  subtitle,
+}: {
+  thumbnail: string;
+  title: string;
+  subtitle?: string;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+      <div className="aspect-video h-16 flex-shrink-0 overflow-hidden rounded-md bg-black">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={thumbnail}
+          alt=""
+          className="h-full w-full object-cover"
+          loading="lazy"
+        />
+      </div>
+      <div className="min-w-0">
+        <div className="truncate text-sm font-medium text-white">{title}</div>
+        {subtitle ? (
+          <div className="truncate text-xs text-zinc-500">{subtitle}</div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function SegButton({
   active,
   onClick,
   children,
@@ -228,8 +367,10 @@ function ModeButton({
     <button
       type="button"
       onClick={onClick}
-      className={`flex-1 rounded-md px-4 py-2 text-sm font-medium transition ${
-        active ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"
+      className={`rounded-md px-4 py-1.5 text-sm font-medium transition ${
+        active
+          ? "bg-indigo-500 text-white shadow"
+          : "text-zinc-400 hover:text-white"
       }`}
     >
       {children}
@@ -263,7 +404,6 @@ async function extractPosterFrame(file: File): Promise<string | null> {
     }, 10_000);
 
     video.addEventListener("loadedmetadata", () => {
-      // Seek ~10% in so we don't catch a black opening frame.
       const target = Math.min(Math.max(video.duration * 0.1, 1), 30);
       video.currentTime = target;
     });

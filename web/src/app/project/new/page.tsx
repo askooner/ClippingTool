@@ -26,12 +26,11 @@ export default async function NewProjectPage() {
       </header>
 
       <main className="mx-auto w-full max-w-xl flex-1 px-6 py-12">
-        <h1 className="text-3xl font-semibold">New project</h1>
-        <p className="mt-2 text-zinc-400">
-          Paste a video URL or upload a file. We'll find 15-25 clip candidates
-          and let you pick the ones you want to ship.
+        <h1 className="text-3xl font-semibold tracking-tight">New project</h1>
+        <p className="mt-1.5 text-sm text-zinc-500">
+          Turn a long-form video into 15-25 short, postable clips.
         </p>
-        <div className="mt-10">
+        <div className="mt-8">
           <NewProjectForm />
         </div>
       </main>
