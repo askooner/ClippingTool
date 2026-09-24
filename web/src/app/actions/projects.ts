@@ -255,6 +255,52 @@ export async function updateClipStyle(
   return { ok: true };
 }
 
+/**
+ * Adjust the start/end seconds of a clip that hasn't been rendered
+ * yet. Enforces 5-180s duration and start < end.
+ */
+export async function updateClipRange(
+  clipId: string,
+  startSeconds: number,
+  endSeconds: number,
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds)) {
+    return { ok: false, error: "Invalid range." };
+  }
+  const s = Math.max(0, Math.round(startSeconds * 10) / 10);
+  const e = Math.max(0, Math.round(endSeconds * 10) / 10);
+  if (e - s < 5) return { ok: false, error: "Clip must be at least 5s." };
+  if (e - s > 180) return { ok: false, error: "Clip cannot exceed 180s." };
+
+  const { data: clip } = await supabase
+    .from("clips")
+    .select("id, user_id, render_status")
+    .eq("id", clipId)
+    .single();
+  if (!clip) return { ok: false, error: "Clip not found." };
+  if (clip.user_id !== user.id) return { ok: false, error: "Not yours." };
+  if (clip.render_status === "done" || clip.render_status === "rendering") {
+    return {
+      ok: false,
+      error: "Can't retrim a clip that's already rendered.",
+    };
+  }
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("clips")
+    .update({ start_seconds: s, end_seconds: e })
+    .eq("id", clipId);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
 export async function toggleClipSelected(
   clipId: string,
   selected: boolean,
@@ -410,6 +456,69 @@ export async function getClipDownloadUrl(clipId: string): Promise<string | null>
     .from("clips")
     .createSignedUrl(clip.clip_storage_path, 60 * 60);
   return data?.signedUrl ?? null;
+}
+
+/**
+ * Public-share fetch: returns just enough data to render a preview
+ * page anyone with the clip UUID can hit. Only served for
+ * render_status='done' — nobody wants a broken clip to have a
+ * shareable link. Uses admin client on purpose so the public
+ * route works without a session.
+ */
+export async function getPublicClipShare(
+  clipId: string,
+): Promise<{
+  ok: boolean;
+  error?: string;
+  clip?: {
+    id: string;
+    title: string;
+    start_seconds: number;
+    end_seconds: number;
+    speaker_label: string | null;
+    aspect_ratio: string | null;
+    caption_x: string | null;
+    videoUrl: string;
+    projectTitle: string | null;
+  };
+}> {
+  const admin = createAdminClient();
+  const { data: clip } = await admin
+    .from("clips")
+    .select(
+      "id, project_id, title, start_seconds, end_seconds, speaker_label, aspect_ratio, caption_x, render_status, clip_storage_path",
+    )
+    .eq("id", clipId)
+    .single();
+  if (!clip || clip.render_status !== "done" || !clip.clip_storage_path) {
+    return { ok: false, error: "Clip not ready or not found." };
+  }
+
+  const { data: project } = await admin
+    .from("projects")
+    .select("title")
+    .eq("id", clip.project_id)
+    .single();
+
+  const { data: signed } = await admin.storage
+    .from("clips")
+    .createSignedUrl(clip.clip_storage_path, 60 * 60);
+  if (!signed?.signedUrl) return { ok: false, error: "Could not sign URL." };
+
+  return {
+    ok: true,
+    clip: {
+      id: clip.id,
+      title: clip.title,
+      start_seconds: clip.start_seconds,
+      end_seconds: clip.end_seconds,
+      speaker_label: clip.speaker_label,
+      aspect_ratio: clip.aspect_ratio,
+      caption_x: clip.caption_x,
+      videoUrl: signed.signedUrl,
+      projectTitle: project?.title ?? null,
+    },
+  };
 }
 
 /**

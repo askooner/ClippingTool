@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { LandingDemo } from "@/components/landing-demo";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function RootPage() {
@@ -101,6 +102,10 @@ function Hero() {
       <p className="mt-4 text-xs text-zinc-600">
         Analyze a 60-min podcast in ~10 min · 15–25 clip candidates per project
       </p>
+
+      <div className="mt-14">
+        <LandingDemo />
+      </div>
     </section>
   );
 }

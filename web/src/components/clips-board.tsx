@@ -13,6 +13,7 @@ import {
 } from "@/app/actions/projects";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
 import { StylePreview } from "@/components/style-preview";
+import { TrimWidget } from "@/components/trim-widget";
 import { VideoPlayer } from "@/components/video-player";
 
 export type BoardClip = {
@@ -148,6 +149,14 @@ export function ClipsBoard({
     );
   }
 
+  function updateRange(clipId: string, start: number, end: number) {
+    setClips((prev) =>
+      prev.map((c) =>
+        c.id === clipId ? { ...c, start_seconds: start, end_seconds: end } : c,
+      ),
+    );
+  }
+
   function saveClipStyle(clipId: string, next: RenderStyle) {
     // Optimistic: mark this clip as locked + its style is `next`.
     setClips((prev) =>
@@ -252,6 +261,7 @@ export function ClipsBoard({
           onClipStyleChange={(next) => saveClipStyle(focused.id, next)}
           onClipStyleUnlock={() => unlockClipStyle(focused.id)}
           onCaptionChange={(cap) => updateCaption(focused.id, cap)}
+          onRangeChange={(s, e) => updateRange(focused.id, s, e)}
           onToggle={(next) => toggle(focused.id, next)}
           disabled={rendering}
         />
@@ -521,6 +531,7 @@ function MainPane({
   onClipStyleChange,
   onClipStyleUnlock,
   onCaptionChange,
+  onRangeChange,
   onToggle,
   disabled,
 }: {
@@ -531,6 +542,7 @@ function MainPane({
   onClipStyleChange: (next: RenderStyle) => void;
   onClipStyleUnlock: () => void;
   onCaptionChange: (next: string) => void;
+  onRangeChange: (start: number, end: number) => void;
   onToggle: (next: boolean) => void;
   disabled: boolean;
 }) {
@@ -597,7 +609,10 @@ function MainPane({
         </div>
       </div>
       {rendered ? (
-        <DownloadButton videoUrl={videoUrl} filename={buildFilename(clip)} />
+        <div className="flex flex-shrink-0 items-center gap-2">
+          <ShareButton clipId={clip.id} />
+          <DownloadButton videoUrl={videoUrl} filename={buildFilename(clip)} />
+        </div>
       ) : (
         <IncludeToggle
           selected={clip.selected}
@@ -647,6 +662,13 @@ function MainPane({
   return (
     <div className="flex flex-col gap-4">
       {header}
+      <TrimWidget
+        clipId={clip.id}
+        startSeconds={clip.start_seconds}
+        endSeconds={clip.end_seconds}
+        onChange={onRangeChange}
+        disabled={disabled}
+      />
       <StyleStrip
         style={effectiveStyle}
         onStyleChange={onStyleEdit}
@@ -968,6 +990,30 @@ function CaptionEditor({
         </button>
       </div>
     </div>
+  );
+}
+
+function ShareButton({ clipId }: { clipId: string }) {
+  const [copied, setCopied] = useState(false);
+  async function onClick() {
+    const url = `${window.location.origin}/clip/${clipId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      /* older browsers */
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title="Copy public share link"
+      className="rounded border border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+    >
+      {copied ? "Link copied ✓" : "Share link"}
+    </button>
   );
 }
 

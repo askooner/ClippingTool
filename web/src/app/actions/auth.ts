@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export type AuthState = { error: string } | undefined;
@@ -65,4 +66,62 @@ export async function logout(): Promise<void> {
   await supabase.auth.signOut();
   revalidatePath("/", "layout");
   redirect("/");
+}
+
+/**
+ * Permanently wipe the user's account:
+ * - Every project row (cascades to clips + jobs).
+ * - Every file under uploads/{user_id}/ and clips/{user_id}/.
+ * - The auth.users row itself.
+ * Redirects to /.
+ */
+export async function deleteAccount(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const admin = createAdminClient();
+  const userId = user.id;
+
+  // Storage cleanup — best-effort. Doesn't block auth deletion.
+  for (const bucket of ["uploads", "clips"] as const) {
+    try {
+      const { data: projFolders } = await admin.storage
+        .from(bucket)
+        .list(userId);
+      if (!projFolders) continue;
+      for (const folder of projFolders) {
+        if (!folder.name) continue;
+        const prefix = `${userId}/${folder.name}`;
+        try {
+          const { data: files } = await admin.storage.from(bucket).list(prefix);
+          if (files && files.length) {
+            await admin.storage
+              .from(bucket)
+              .remove(files.map((f) => `${prefix}/${f.name}`));
+          }
+        } catch {
+          /* swallow */
+        }
+      }
+    } catch {
+      /* swallow */
+    }
+  }
+
+  // Delete projects (FK cascade to clips). Any residual clips too.
+  await admin.from("projects").delete().eq("user_id", userId);
+  await admin.from("clips").delete().eq("user_id", userId);
+
+  const { error: authErr } = await admin.auth.admin.deleteUser(userId);
+  if (authErr) return { ok: false, error: authErr.message };
+
+  await supabase.auth.signOut();
+  revalidatePath("/", "layout");
+  return { ok: true };
 }
