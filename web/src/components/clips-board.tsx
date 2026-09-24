@@ -163,8 +163,9 @@ export function ClipsBoard({
     );
   }
 
+  const barVisible = selectedCandidateCount > 0 || !!error;
   return (
-    <div className="flex flex-col gap-4">
+    <div className={`flex flex-col gap-4 ${barVisible ? "pb-24" : ""}`}>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
         <ClipRail
           clips={clips}
@@ -186,8 +187,8 @@ export function ClipsBoard({
         />
       </div>
 
-      {selectedCandidateCount > 0 || error ? (
-        <div className="sticky bottom-4 z-10 mx-auto flex w-full max-w-3xl items-center justify-between gap-4 rounded-lg border border-zinc-800 bg-zinc-950/95 p-3 shadow-lg backdrop-blur">
+      {barVisible ? (
+        <div className="fixed inset-x-0 bottom-4 z-20 mx-auto flex w-full max-w-3xl items-center justify-between gap-4 rounded-lg border border-zinc-800 bg-zinc-950/95 p-3 px-4 shadow-2xl backdrop-blur">
           <div className="text-sm">
             {error ? (
               <span className="text-red-300">{error}</span>

@@ -6,6 +6,7 @@ import {
   retryAnalyze,
 } from "@/app/actions/projects";
 import { AnalyzeProgress } from "@/components/analyze-progress";
+import { RenderProgress } from "@/components/render-progress";
 import { AutoPoller } from "@/components/auto-poller";
 import { AutoTrigger } from "@/components/auto-trigger";
 import { ClipsBoard, type BoardClip } from "@/components/clips-board";
@@ -176,33 +177,21 @@ async function RenderingView({ projectId }: { projectId: string }) {
   const supabase = await createClient();
   const { data: selected } = await supabase
     .from("clips")
-    .select("id, render_status")
+    .select("id, candidate_index, title, render_status")
     .eq("project_id", projectId)
-    .eq("selected", true);
+    .eq("selected", true)
+    .order("candidate_index");
 
-  const total = selected?.length ?? 0;
-  const done = selected?.filter((c) => c.render_status === "done").length ?? 0;
-  const failed =
-    selected?.filter((c) => c.render_status === "failed").length ?? 0;
-
+  const clips = selected ?? [];
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8 text-center">
-      <h2 className="text-xl font-semibold">Rendering clips…</h2>
-      <p className="mt-2 text-zinc-400">
-        {done} of {total} finished
-        {failed > 0 ? ` · ${failed} failed` : ""}
-      </p>
-      <div className="mx-auto mt-6 h-2 w-64 overflow-hidden rounded-full bg-zinc-800">
-        <div
-          className="h-full bg-indigo-500 transition-all"
-          style={{ width: `${total > 0 ? (done / total) * 100 : 0}%` }}
-        />
-      </div>
-      <p className="mt-6 text-xs text-zinc-500">
-        Each clip takes about 1-2 minutes. This page auto-refreshes when done —
-        or you can refresh manually.
-      </p>
-    </div>
+    <RenderProgress
+      clips={clips.map((c) => ({
+        id: c.id,
+        index: c.candidate_index,
+        title: c.title,
+        status: c.render_status,
+      }))}
+    />
   );
 }
 
