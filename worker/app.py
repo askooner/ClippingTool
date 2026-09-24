@@ -75,10 +75,11 @@ heavy_image = (
         "faster-whisper>=1.0.3",
         # YouTube's anti-scrape moves fast; keep yt-dlp on the very
         # latest release. Bump this whenever a broken URL suggests
-        # yt-dlp needs a fresh cut. The floor here just forces
-        # Modal's pip mirror to pull the latest available cut on a
-        # rebuild — pip picks the newest that matches.
-        "yt-dlp>=2026.9.5",
+        # yt-dlp needs a fresh cut. Modal's pip mirror only carries
+        # stable releases — dev builds (dev0 suffix) aren't
+        # available here, so this pin has to stay at the latest
+        # stable that actually exists on the mirror.
+        "yt-dlp>=2026.8.19",
         "anthropic>=0.39.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
