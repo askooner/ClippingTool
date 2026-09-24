@@ -364,11 +364,16 @@ function CaptionOverlay({
     [hasLive, segments, clipDuration, cs.words_per_chunk],
   );
 
+  // Small lead-time offset to compensate for YT iframe API polling
+  // (100ms) + render lag. 150ms feels closer to real speech.
+  const LEAD = 0.15;
+
   let chunk = "";
   if (hasLive) {
     const active =
       liveChunks.find(
-        (c) => currentInClip >= c.start - 0.05 && currentInClip < c.end,
+        (c) =>
+          currentInClip >= c.start - LEAD && currentInClip < c.end - LEAD,
       ) ?? null;
     if (active) chunk = active.text;
     // else: gap between segments → show nothing (natural pause)

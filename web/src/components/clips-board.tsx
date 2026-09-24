@@ -692,55 +692,61 @@ function MainPane({
     );
   }
 
-  // Candidate layout: live preview editor on top, style + caption
-  // beneath. Preview scrubs the actual source (YouTube iframe or
-  // signed upload URL) so you see what you're picking before you
-  // burn compute on a render.
+  // Candidate layout: editor mode. Video preview + timeline + trim
+  // sit sticky on the LEFT so they stay visible while you tweak
+  // style / caption / fidelity on the RIGHT column. On mobile, they
+  // stack (video on top, everything else below).
   return (
     <div className="flex flex-col gap-4">
       {header}
-      {preview ? (
-        <ClipPreview
-          clipId={clip.id}
-          sourceKind={preview.kind}
-          sourceRef={preview.source_ref}
-          uploadUrl={preview.url}
-          startSeconds={clip.start_seconds}
-          endSeconds={clip.end_seconds}
-          pullQuote={clip.pull_quote}
-          transcriptSegments={clip.transcript_segments}
-          style={effectiveStyle}
-          onRangeChange={onRangeChange}
-          disabled={disabled}
-        />
-      ) : (
-        <TrimWidget
-          clipId={clip.id}
-          startSeconds={clip.start_seconds}
-          endSeconds={clip.end_seconds}
-          onChange={onRangeChange}
-          disabled={disabled}
-        />
-      )}
-      <StyleStrip
-        style={effectiveStyle}
-        onStyleChange={onStyleEdit}
-        disabled={disabled}
-        open={styleOpen}
-        onOpenChange={setStyleOpen}
-        scope={scope}
-        onScopeChange={onScopeChange}
-      />
-      <CaptionEditor
-        clipId={clip.id}
-        initial={clip.caption_x ?? ""}
-        onChange={onCaptionChange}
-        pullQuote={clip.pull_quote}
-      />
-      <FidelityPanel
-        pullQuote={clip.pull_quote}
-        rawTranscript={clip.transcript_raw}
-      />
+      <div className="grid gap-6 lg:grid-cols-[minmax(360px,520px)_1fr]">
+        <div className="lg:sticky lg:top-4 lg:self-start">
+          {preview ? (
+            <ClipPreview
+              clipId={clip.id}
+              sourceKind={preview.kind}
+              sourceRef={preview.source_ref}
+              uploadUrl={preview.url}
+              startSeconds={clip.start_seconds}
+              endSeconds={clip.end_seconds}
+              pullQuote={clip.pull_quote}
+              transcriptSegments={clip.transcript_segments}
+              style={effectiveStyle}
+              onRangeChange={onRangeChange}
+              disabled={disabled}
+            />
+          ) : (
+            <TrimWidget
+              clipId={clip.id}
+              startSeconds={clip.start_seconds}
+              endSeconds={clip.end_seconds}
+              onChange={onRangeChange}
+              disabled={disabled}
+            />
+          )}
+        </div>
+        <div className="flex min-h-0 flex-col gap-4">
+          <StyleStrip
+            style={effectiveStyle}
+            onStyleChange={onStyleEdit}
+            disabled={disabled}
+            open={styleOpen}
+            onOpenChange={setStyleOpen}
+            scope={scope}
+            onScopeChange={onScopeChange}
+          />
+          <CaptionEditor
+            clipId={clip.id}
+            initial={clip.caption_x ?? ""}
+            onChange={onCaptionChange}
+            pullQuote={clip.pull_quote}
+          />
+          <FidelityPanel
+            pullQuote={clip.pull_quote}
+            rawTranscript={clip.transcript_raw}
+          />
+        </div>
+      </div>
       {failureBox}
     </div>
   );
