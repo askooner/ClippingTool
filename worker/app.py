@@ -1016,6 +1016,29 @@ def _slice_raw_transcript(
     return " ".join(picked).strip()
 
 
+def _slice_transcript_segments(
+    segments: list[dict], start_s: float, end_s: float
+) -> list[dict]:
+    """Pick whisper segments that overlap [start_s, end_s] and
+    normalize their times to be relative to the clip (start=0 at
+    clip start). Used to drive the candidate preview's live
+    captions."""
+    out: list[dict] = []
+    for s in segments:
+        # Overlap check — we want anything whose midpoint or a good
+        # chunk sits inside the range.
+        if s["end"] <= start_s or s["start"] >= end_s:
+            continue
+        clipped_start = max(0.0, s["start"] - start_s)
+        clipped_end = max(clipped_start + 0.1, min(s["end"] - start_s, end_s - start_s))
+        out.append({
+            "start": round(clipped_start, 3),
+            "end": round(clipped_end, 3),
+            "text": s["text"],
+        })
+    return out
+
+
 def _transcribe_words(video_path: Path, tmpdir: Path) -> list[dict]:
     """Extract audio + faster-whisper with word timestamps for captions."""
     from faster_whisper import WhisperModel
@@ -1136,6 +1159,7 @@ def _insert_clips(
         start_s = float(c.get("start_seconds", 0))
         end_s = float(c.get("end_seconds", 0))
         raw = _slice_raw_transcript(segments, start_s, end_s)
+        segs = _slice_transcript_segments(segments, start_s, end_s)
 
         # Fidelity check: log when Claude's pull_quote doesn't appear in
         # the actual whisper transcript for this range. Big signal that
@@ -1164,6 +1188,7 @@ def _insert_clips(
             "pull_quote": c.get("pull_quote") or None,
             "caption_x": c.get("caption_x") or None,
             "transcript_raw": raw or None,
+            "transcript_segments": segs or None,
             "aspect_ratio": "9:16",
         })
     if not rows:

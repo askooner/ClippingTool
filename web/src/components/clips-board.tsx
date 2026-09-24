@@ -14,7 +14,6 @@ import {
 } from "@/app/actions/projects";
 import { ClipPreview } from "@/components/clip-preview";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
-import { StylePreview } from "@/components/style-preview";
 import { TrimWidget } from "@/components/trim-widget";
 import { VideoPlayer } from "@/components/video-player";
 
@@ -27,6 +26,7 @@ export type BoardClip = {
   speaker_label: string | null;
   transcript_excerpt: string | null;
   transcript_raw: string | null;
+  transcript_segments: Array<{ start: number; end: number; text: string }> | null;
   pull_quote: string | null;
   selected: boolean;
   aspect_ratio: string | null;
@@ -708,6 +708,7 @@ function MainPane({
           startSeconds={clip.start_seconds}
           endSeconds={clip.end_seconds}
           pullQuote={clip.pull_quote}
+          transcriptSegments={clip.transcript_segments}
           style={effectiveStyle}
           onRangeChange={onRangeChange}
           disabled={disabled}
@@ -863,9 +864,8 @@ function StyleStrip({
               </span>
             ) : null}
           </div>
-          <div className="grid gap-6 border-t border-zinc-800 p-4 md:grid-cols-[1fr_minmax(180px,220px)]">
+          <div className="border-t border-zinc-800 p-4">
             <StylePanel style={style} onChange={onStyleChange} disabled={disabled} />
-            <StylePreview style={style} />
           </div>
         </>
       ) : null}

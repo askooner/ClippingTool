@@ -28,6 +28,7 @@ export function ClipPreview({
   startSeconds,
   endSeconds,
   pullQuote,
+  transcriptSegments,
   style,
   onRangeChange,
   disabled,
@@ -39,6 +40,7 @@ export function ClipPreview({
   startSeconds: number;
   endSeconds: number;
   pullQuote: string | null;
+  transcriptSegments: Array<{ start: number; end: number; text: string }> | null;
   style: RenderStyle;
   onRangeChange: (start: number, end: number) => void;
   disabled?: boolean;
@@ -174,6 +176,7 @@ export function ClipPreview({
             )}
             <CaptionOverlay
               pullQuote={pullQuote}
+              segments={transcriptSegments}
               style={style}
               currentInClip={Math.max(0, current - start)}
               clipDuration={end - start}
@@ -247,35 +250,98 @@ function AspectFrame({ aspect }: { aspect: string }) {
   );
 }
 
+type TimedChunk = { text: string; start: number; end: number };
+
+/**
+ * Build word-level chunks from either the real transcript segments
+ * (preferred: each word gets its actual whisper start/end) or a
+ * fallback pull-quote spread across the clip duration. Grouped into
+ * `chunkSize` word chunks for TikTok-style burn.
+ */
+function buildTimedChunks(
+  segments: Array<{ start: number; end: number; text: string }> | null,
+  fallbackText: string,
+  clipDuration: number,
+  chunkSize: number,
+): TimedChunk[] {
+  const size = Math.max(1, chunkSize);
+  const words: Array<{ word: string; start: number; end: number }> = [];
+
+  if (segments && segments.length > 0) {
+    for (const seg of segments) {
+      const ws = seg.text.split(/\s+/).filter(Boolean);
+      if (ws.length === 0) continue;
+      const per = (seg.end - seg.start) / ws.length;
+      for (let i = 0; i < ws.length; i++) {
+        words.push({
+          word: ws[i],
+          start: seg.start + i * per,
+          end: seg.start + (i + 1) * per,
+        });
+      }
+    }
+  } else {
+    const ws = (fallbackText || "").split(/\s+/).filter(Boolean);
+    if (ws.length === 0 || clipDuration <= 0) return [];
+    const per = clipDuration / ws.length;
+    for (let i = 0; i < ws.length; i++) {
+      words.push({
+        word: ws[i],
+        start: i * per,
+        end: (i + 1) * per,
+      });
+    }
+  }
+
+  const chunks: TimedChunk[] = [];
+  for (let i = 0; i < words.length; i += size) {
+    const group = words.slice(i, i + size);
+    chunks.push({
+      text: group.map((w) => w.word).join(" "),
+      start: group[0].start,
+      end: group[group.length - 1].end,
+    });
+  }
+  return chunks;
+}
+
 function CaptionOverlay({
   pullQuote,
+  segments,
   style,
   currentInClip,
   clipDuration,
 }: {
   pullQuote: string | null;
+  segments: Array<{ start: number; end: number; text: string }> | null;
   style: RenderStyle;
   currentInClip: number;
   clipDuration: number;
 }) {
   const cs = style.caption_style;
-  const words = (pullQuote || "This is what your caption will look like.")
-    .split(/\s+/)
-    .filter(Boolean);
-  const chunkSize = Math.max(1, cs.words_per_chunk);
-  const chunks: string[] = [];
-  for (let i = 0; i < words.length; i += chunkSize) {
-    chunks.push(words.slice(i, i + chunkSize).join(" "));
+  const chunks = useMemo(
+    () =>
+      buildTimedChunks(
+        segments,
+        pullQuote || "Live captions will render here as the clip plays.",
+        clipDuration,
+        cs.words_per_chunk,
+      ),
+    [segments, pullQuote, clipDuration, cs.words_per_chunk],
+  );
+
+  let chunk = "";
+  if (chunks.length > 0) {
+    const active =
+      chunks.find(
+        (c) => currentInClip >= c.start - 0.05 && currentInClip < c.end,
+      ) ?? null;
+    if (active) chunk = active.text;
+    else if (currentInClip < chunks[0].start) chunk = chunks[0].text;
+    else chunk = chunks[chunks.length - 1].text;
   }
-  // Cycle through chunks proportional to time-in-clip so captions
-  // advance as the video plays.
-  const activeIndex = clipDuration > 0
-    ? Math.min(
-        chunks.length - 1,
-        Math.floor((currentInClip / clipDuration) * chunks.length),
-      )
-    : 0;
-  const chunk = chunks[Math.max(0, activeIndex)] ?? words.join(" ");
+
+  if (!chunk) return null;
 
   const fontFamily =
     cs.font === "anton"
