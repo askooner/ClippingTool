@@ -14,6 +14,7 @@ import {
 } from "@/app/actions/projects";
 import { ClipPreview } from "@/components/clip-preview";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
+import { PushToTypefullyButton } from "@/components/push-to-typefully";
 import { TrimWidget } from "@/components/trim-widget";
 import { VideoPlayer } from "@/components/video-player";
 
@@ -649,7 +650,16 @@ function MainPane({
         </div>
       </div>
       {rendered ? (
-        <div className="flex flex-shrink-0 items-center gap-2">
+        <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
+          <PushToTypefullyButton
+            clipId={clip.id}
+            captionText={clip.caption_x ?? ""}
+            shareUrl={
+              typeof window !== "undefined"
+                ? `${window.location.origin}/clip/${clip.id}`
+                : `/clip/${clip.id}`
+            }
+          />
           <ShareButton clipId={clip.id} />
           <DownloadButton videoUrl={videoUrl} filename={buildFilename(clip)} />
         </div>

@@ -2,7 +2,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { logout } from "@/app/actions/auth";
+import { getTypefullyStatus } from "@/app/actions/integrations";
 import { AccountDangerZone } from "@/components/account-danger-zone";
+import { TypefullyIntegration } from "@/components/typefully-integration";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function AccountPage() {
@@ -83,6 +85,8 @@ export default async function AccountPage() {
           </p>
         </section>
 
+        <IntegrationsSection />
+
         <section className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950">
           <div className="border-b border-zinc-900 px-5 py-3 text-xs font-medium uppercase tracking-wide text-zinc-500">
             Session
@@ -106,6 +110,23 @@ export default async function AccountPage() {
         <AccountDangerZone email={user.email ?? ""} />
       </main>
     </div>
+  );
+}
+
+async function IntegrationsSection() {
+  const typefully = await getTypefullyStatus();
+  return (
+    <section className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950">
+      <div className="border-b border-zinc-900 px-5 py-3 text-xs font-medium uppercase tracking-wide text-zinc-500">
+        Integrations
+      </div>
+      <div className="p-5">
+        <TypefullyIntegration
+          connected={typefully.connected}
+          connectedAt={typefully.connectedAt ?? null}
+        />
+      </div>
+    </section>
   );
 }
 
