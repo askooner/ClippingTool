@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { WaitGame } from "@/components/wait-game";
+
 type Clip = {
   id: string;
   index: number;
@@ -110,6 +112,8 @@ export function RenderProgress({ clips }: { clips: Clip[] }) {
           Each clip takes about 1–2 minutes. This page auto-refreshes as each
           one lands.
         </p>
+
+        <WaitGame />
       </div>
     </div>
   );

@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { WaitGame } from "@/components/wait-game";
+
 type Stage = "fetching" | "transcribing" | "reasoning" | null;
 
 const STAGES: Array<{
@@ -160,6 +162,10 @@ export function AnalyzeProgress({
             );
           })}
         </div>
+      </div>
+
+      <div>
+        <WaitGame />
       </div>
     </div>
   );
