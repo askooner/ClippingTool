@@ -6,6 +6,7 @@ import {
   getSignedUrlsForProject,
   retryAnalyze,
 } from "@/app/actions/projects";
+import { AnalyzeProgress } from "@/components/analyze-progress";
 import { AutoPoller } from "@/components/auto-poller";
 import { AutoTrigger } from "@/components/auto-trigger";
 import { ClipsBoard, type BoardClip } from "@/components/clips-board";
@@ -65,6 +66,10 @@ export default async function ProjectPage({
               projectId={project.id}
               status={project.status}
               modalJobId={project.modal_job_id ?? null}
+              analyzeStage={project.analyze_stage ?? null}
+              analyzeStagePct={project.analyze_stage_pct ?? 0}
+              analyzeStartedAt={project.analyze_started_at ?? null}
+              durationSecs={project.duration_secs ?? null}
             />
           ) : project.status === "rendering" ? (
             <RenderingView projectId={project.id} />
@@ -104,21 +109,28 @@ function ProcessingView({
   projectId,
   status,
   modalJobId,
+  analyzeStage,
+  analyzeStagePct,
+  analyzeStartedAt,
+  durationSecs,
 }: {
   projectId: string;
   status: string;
   modalJobId: string | null;
+  analyzeStage: string | null;
+  analyzeStagePct: number;
+  analyzeStartedAt: string | null;
+  durationSecs: number | null;
 }) {
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8 text-center">
-      <h2 className="text-xl font-semibold">
-        {status === "pending"
-          ? "Queued for processing"
-          : "Transcribing + finding clips…"}
-      </h2>
-      <p className="mt-2 text-zinc-400">
-        Usually takes 5-15 minutes for a one-hour video.
-      </p>
+    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8">
+      <AnalyzeProgress
+        status={status}
+        stage={analyzeStage}
+        stagePct={analyzeStagePct}
+        startedAt={analyzeStartedAt}
+        durationSecs={durationSecs}
+      />
 
       {status === "pending" && !modalJobId ? (
         <AutoTrigger projectId={projectId} />

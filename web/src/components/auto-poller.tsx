@@ -10,17 +10,23 @@ import { useEffect } from "react";
  * automatically once the state becomes terminal (awaiting_selection
  * / done / failed) or the user picks clips.
  */
-const POLL_STATES = new Set(["pending", "analyzing", "rendering"]);
-const INTERVAL_MS = 4_000;
+// Faster poll while analyzing so the stage bar feels live; slower
+// while rendering (each clip takes minutes and there's less to say).
+const POLL_INTERVALS: Record<string, number> = {
+  pending: 3_000,
+  analyzing: 2_000,
+  rendering: 4_000,
+};
 
 export function AutoPoller({ status }: { status: string }) {
   const router = useRouter();
 
   useEffect(() => {
-    if (!POLL_STATES.has(status)) return;
+    const interval = POLL_INTERVALS[status];
+    if (!interval) return;
     const id = setInterval(() => {
       router.refresh();
-    }, INTERVAL_MS);
+    }, interval);
     return () => clearInterval(id);
   }, [status, router]);
 

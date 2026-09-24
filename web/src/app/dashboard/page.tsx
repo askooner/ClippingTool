@@ -130,18 +130,58 @@ function Stat({
 }
 
 function EmptyState() {
+  const steps = [
+    {
+      n: "1",
+      title: "Drop a source",
+      body: "Paste a YouTube URL or upload a video file (up to 5 GB).",
+    },
+    {
+      n: "2",
+      title: "AI finds clips",
+      body: "Whisper transcribes the audio. Claude picks 15–25 clip-worthy moments and drafts a caption for each.",
+    },
+    {
+      n: "3",
+      title: "Style + render",
+      body: "Pick the ones you want, tweak captions and colors, get burned-in 1080p MP4s ready to post.",
+    },
+  ];
   return (
-    <div className="mt-12 rounded-xl border border-dashed border-zinc-800 p-12 text-center">
-      <h2 className="text-lg font-semibold">No projects yet</h2>
-      <p className="mt-2 text-sm text-zinc-400">
-        Paste a YouTube URL or upload a video to get your first batch of clips.
-      </p>
-      <Link
-        href="/project/new"
-        className="mt-6 inline-block rounded-md bg-indigo-500 px-5 py-2.5 font-medium hover:bg-indigo-400"
-      >
-        Create your first project
-      </Link>
+    <div className="mt-12 flex flex-col gap-8 rounded-xl border border-dashed border-zinc-800 p-10 text-center">
+      <div>
+        <h2 className="text-xl font-semibold">Welcome — you have zero clips.</h2>
+        <p className="mt-1.5 text-sm text-zinc-500">
+          Here&rsquo;s how you fix that in one loop.
+        </p>
+      </div>
+      <ol className="mx-auto grid w-full max-w-3xl gap-4 text-left md:grid-cols-3">
+        {steps.map((s) => (
+          <li
+            key={s.n}
+            className="rounded-lg border border-zinc-800 bg-zinc-950 p-4"
+          >
+            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-500/20 text-xs font-semibold text-indigo-300">
+              {s.n}
+            </div>
+            <div className="mt-3 text-sm font-semibold text-white">
+              {s.title}
+            </div>
+            <p className="mt-1 text-xs text-zinc-400">{s.body}</p>
+          </li>
+        ))}
+      </ol>
+      <div>
+        <Link
+          href="/project/new"
+          className="inline-block rounded-md bg-indigo-500 px-6 py-2.5 font-medium text-white hover:bg-indigo-400"
+        >
+          Create your first project
+        </Link>
+        <p className="mt-3 text-xs text-zinc-600">
+          Takes about 5–15 minutes to analyze a one-hour video.
+        </p>
+      </div>
     </div>
   );
 }

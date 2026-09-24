@@ -123,6 +123,19 @@ export function ClipsBoard({
     });
   }
 
+  function bulkToggle(next: boolean) {
+    // Only apply to candidates — never touch already-rendered clips.
+    const candidates = clips.filter((c) => c.render_status !== "done");
+    setClips((prev) =>
+      prev.map((c) =>
+        c.render_status === "done" ? c : { ...c, selected: next },
+      ),
+    );
+    startTransition(async () => {
+      await Promise.all(candidates.map((c) => toggleClipSelected(c.id, next)));
+    });
+  }
+
   function updateCaption(clipId: string, captionX: string) {
     setClips((prev) =>
       prev.map((c) => (c.id === clipId ? { ...c, caption_x: captionX } : c)),
@@ -158,6 +171,7 @@ export function ClipsBoard({
           focusedId={focused.id}
           onFocus={setFocusedId}
           onToggle={toggle}
+          onBulkToggle={bulkToggle}
           disabled={rendering}
         />
 
@@ -208,18 +222,41 @@ function ClipRail({
   focusedId,
   onFocus,
   onToggle,
+  onBulkToggle,
   disabled,
 }: {
   clips: BoardClip[];
   focusedId: string;
   onFocus: (id: string) => void;
   onToggle: (id: string, next: boolean) => void;
+  onBulkToggle: (next: boolean) => void;
   disabled: boolean;
 }) {
+  const candidates = clips.filter((c) => c.render_status !== "done");
+  const allSelected =
+    candidates.length > 0 && candidates.every((c) => c.selected);
+  const anySelected = candidates.some((c) => c.selected);
+
   return (
     <aside className="rounded-lg border border-zinc-800 bg-zinc-950 lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:overflow-y-auto">
-      <div className="border-b border-zinc-800 px-4 py-3 text-xs font-medium uppercase tracking-wide text-zinc-400">
-        {clips.length} clip{clips.length === 1 ? "" : "s"}
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2.5">
+        <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">
+          {clips.length} clip{clips.length === 1 ? "" : "s"}
+        </span>
+        {candidates.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => onBulkToggle(!allSelected)}
+            disabled={disabled}
+            className="rounded border border-zinc-800 px-2 py-1 text-[10px] font-medium text-zinc-300 hover:border-zinc-600 disabled:opacity-50"
+          >
+            {allSelected
+              ? "Clear all"
+              : anySelected
+                ? "Select all"
+                : "Select all"}
+          </button>
+        ) : null}
       </div>
       <ul className="divide-y divide-zinc-900">
         {clips.map((c) => (
@@ -338,7 +375,27 @@ function MainPane({
 }) {
   const rendered = clip.render_status === "done";
   const duration = clip.end_seconds - clip.start_seconds;
-  const [styleOpen, setStyleOpen] = useState(false);
+  // Open the style panel by default for first-time users so they
+  // realize it's customizable. Remember the choice per browser.
+  const [styleOpen, setStyleOpen] = useState<boolean>(true);
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem("clipengine.styleOpen");
+      if (stored === "false") setStyleOpen(false);
+    } catch {
+      /* private mode etc. */
+    }
+  }, []);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        "clipengine.styleOpen",
+        styleOpen ? "true" : "false",
+      );
+    } catch {
+      /* private mode etc. */
+    }
+  }, [styleOpen]);
 
   const header = (
     <header className="flex flex-wrap items-start justify-between gap-3">

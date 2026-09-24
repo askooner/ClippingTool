@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import modal
 
@@ -174,6 +174,11 @@ def analyze_project(project_id: str) -> dict:
         user_id = project["user_id"]
         print(f"[{project_id}] fetched project · user={user_id} · kind={project['source_kind']} · ref={project['source_ref'][:80]}")
         _set_project_status(sb, project_id, "analyzing")
+        sb.table("projects").update({
+            "analyze_started_at": _now_iso(),
+            "analyze_stage": "fetching",
+            "analyze_stage_pct": 0,
+        }).eq("id", project_id).execute()
         print(f"[{project_id}] status -> analyzing")
     except Exception as e:
         import traceback
@@ -204,9 +209,28 @@ def analyze_project(project_id: str) -> dict:
                 if poster_data_url:
                     print(f"[{project_id}] extracted poster · {len(poster_data_url) // 1024} KB")
 
-            transcript, segments = _transcribe_full(source_path, tmpdir)
+            def _on_ts_progress(pct: float) -> None:
+                sb.table("projects").update({
+                    "analyze_stage": "transcribing",
+                    "analyze_stage_pct": int(pct * 100),
+                }).eq("id", project_id).execute()
+
+            sb.table("projects").update({
+                "analyze_stage": "transcribing",
+                "analyze_stage_pct": 0,
+            }).eq("id", project_id).execute()
+            transcript, segments = _transcribe_full(
+                source_path,
+                tmpdir,
+                duration_s=duration_secs,
+                on_progress=_on_ts_progress,
+            )
             print(f"[{project_id}] transcript: {len(transcript)} chars · {len(segments)} segments")
 
+            sb.table("projects").update({
+                "analyze_stage": "reasoning",
+                "analyze_stage_pct": 0,
+            }).eq("id", project_id).execute()
             speakers_note = _format_speakers(project.get("speakers"))
             project_title, clips = _call_claude(transcript, speakers_note)
             print(
@@ -220,6 +244,8 @@ def analyze_project(project_id: str) -> dict:
                 "status": "awaiting_selection",
                 "duration_secs": int(duration_secs),
                 "updated_at": _now_iso(),
+                "analyze_stage": None,
+                "analyze_stage_pct": 0,
             }
             # Only fill title if the user didn't set one and oEmbed
             # didn't either — never clobber an existing title.
@@ -913,12 +939,18 @@ def _extract_poster_data_url(
 # ─────────────────────────────────────────────────────────────────────
 
 def _transcribe_full(
-    source: Path, tmpdir: Path
+    source: Path,
+    tmpdir: Path,
+    duration_s: float | None = None,
+    on_progress: Callable[[float], None] | None = None,
 ) -> tuple[str, list[dict]]:
     """Whole-video transcript. Returns:
        - a `[M:SS - M:SS] text` string for Claude to reason over
        - a list of {start, end, text} segments so callers can slice
-         out the raw transcript for any [t_start, t_end] window."""
+         out the raw transcript for any [t_start, t_end] window.
+       If on_progress is given, calls it with a float in [0, 1] each
+       time a new whisper segment arrives — used to drive the live
+       stage bar during a long transcribe."""
     from faster_whisper import WhisperModel
 
     wav = tmpdir / "full.wav"
@@ -932,25 +964,41 @@ def _transcribe_full(
     )
 
     model = WhisperModel("medium.en", device="cuda", compute_type="float16")
-    segments, _info = model.transcribe(
+    segments, info = model.transcribe(
         str(wav),
         beam_size=5,
         vad_filter=True,
         vad_parameters={"min_silence_duration_ms": 500},
     )
 
+    total_dur = duration_s or float(getattr(info, "duration", 0.0) or 0.0)
+
     seg_list: list[dict] = []
     lines: list[str] = []
+    last_pct_report = -1.0
     for seg in segments:
         text = seg.text.strip()
-        if not text:
-            continue
-        seg_list.append({
-            "start": float(seg.start),
-            "end": float(seg.end),
-            "text": text,
-        })
-        lines.append(f"[{_fmt_mmss(seg.start)} - {_fmt_mmss(seg.end)}] {text}")
+        if text:
+            seg_list.append({
+                "start": float(seg.start),
+                "end": float(seg.end),
+                "text": text,
+            })
+            lines.append(f"[{_fmt_mmss(seg.start)} - {_fmt_mmss(seg.end)}] {text}")
+        if on_progress and total_dur > 0:
+            pct = max(0.0, min(1.0, float(seg.end) / total_dur))
+            # Throttle: only report on ~2% jumps to avoid DB thrash.
+            if pct - last_pct_report >= 0.02:
+                try:
+                    on_progress(pct)
+                    last_pct_report = pct
+                except Exception:
+                    pass
+    if on_progress:
+        try:
+            on_progress(1.0)
+        except Exception:
+            pass
     return "\n".join(lines), seg_list
 
 
