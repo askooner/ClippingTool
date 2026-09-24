@@ -586,9 +586,15 @@ function MainPane({
   // realize it's customizable. Remember the choice per browser.
   const [styleOpen, setStyleOpen] = useState<boolean>(true);
 
-  const scope: "batch" | "clip" = clip.style_locked ? "clip" : "batch";
+  // A rendered clip always shows its actual rendered style (that's
+  // the source of truth for what's baked into the MP4). A candidate
+  // shows its per-clip override when style_locked, otherwise the
+  // batch style.
+  const hasClipStyle = !!clip.caption_style;
+  const showClipStyle = rendered || (clip.style_locked && hasClipStyle);
+  const scope: "batch" | "clip" = showClipStyle ? "clip" : "batch";
   const effectiveStyle: RenderStyle =
-    clip.style_locked && clip.caption_style
+    showClipStyle && hasClipStyle
       ? {
           aspect_ratio:
             (clip.aspect_ratio as RenderStyle["aspect_ratio"]) ??
@@ -662,9 +668,10 @@ function MainPane({
       <FailureBox clipId={clip.id} errorMessage={clip.error_message} />
     ) : null;
 
-  // Rendered layout: video on the left, caption + fidelity on the
-  // right. Optimised for the mobile-scroller review flow — you can
-  // watch the clip and edit its caption without scrolling.
+  // Rendered layout: rendered video on the LEFT, style + caption
+  // + fidelity on the RIGHT. Fully editable — change fonts, colors,
+  // position, aspect, whatever, then hit "Re-render with changes"
+  // to bake a new MP4 without going back to the candidate list.
   if (rendered) {
     return (
       <div className="flex flex-col gap-4">
@@ -674,12 +681,22 @@ function MainPane({
             <VideoPane videoUrl={videoUrl} />
           </div>
           <div className="flex min-h-0 flex-col gap-3">
+            <StyleStrip
+              style={effectiveStyle}
+              onStyleChange={onStyleEdit}
+              disabled={disabled}
+              open={styleOpen}
+              onOpenChange={setStyleOpen}
+              scope={scope}
+              onScopeChange={onScopeChange}
+            />
+            <RerenderStrip clipId={clip.id} />
             <CaptionEditor
               clipId={clip.id}
               initial={clip.caption_x ?? ""}
               onChange={onCaptionChange}
               pullQuote={clip.pull_quote}
-              rows={14}
+              rows={12}
             />
             <FidelityPanel
               pullQuote={clip.pull_quote}
@@ -1169,6 +1186,43 @@ function FidelityPanel({
           <p className="whitespace-pre-wrap text-zinc-300">{rawTranscript}</p>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function RerenderStrip({ clipId }: { clipId: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onClick() {
+    setError(null);
+    setBusy(true);
+    const res = await retryRenderClip(clipId);
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error ?? "Re-render failed.");
+      return;
+    }
+    router.refresh();
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs">
+      <div className="text-indigo-100">
+        Tweaked something? Bake a fresh MP4 with the current style.
+      </div>
+      <div className="flex items-center gap-2">
+        {error ? <span className="text-red-300">{error}</span> : null}
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={busy}
+          className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+        >
+          {busy ? "Kicking render…" : "Re-render with changes"}
+        </button>
+      </div>
     </div>
   );
 }
