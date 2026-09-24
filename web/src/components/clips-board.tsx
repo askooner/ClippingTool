@@ -459,7 +459,7 @@ function StyleStrip({
         </span>
       </button>
       {open ? (
-        <div className="grid gap-4 border-t border-zinc-800 p-4 md:grid-cols-[minmax(320px,1fr)_260px]">
+        <div className="grid gap-6 border-t border-zinc-800 p-4 md:grid-cols-[1fr_minmax(180px,220px)]">
           <StylePanel style={style} onChange={onStyleChange} disabled={disabled} />
           <StylePreview style={style} />
         </div>

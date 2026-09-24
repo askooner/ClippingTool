@@ -79,13 +79,8 @@ export function StylePanel({
     onChange({ ...style, caption_style: { ...cs, ...patch } });
 
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-zinc-300">Render style</h3>
-        <span className="text-xs text-zinc-500">Applies to all selected clips</span>
-      </div>
-
-      <Row label="Aspect ratio">
+    <div className="flex flex-col gap-3">
+      <Row label="Ratio">
         <Chips
           value={style.aspect_ratio}
           options={ASPECT_OPTIONS}
@@ -94,12 +89,12 @@ export function StylePanel({
         />
       </Row>
 
-      <Row label="Caption font">
+      <Row label="Font">
         <select
           value={cs.font}
           onChange={(e) => setCaption({ font: e.target.value as CaptionStyle["font"] })}
           disabled={disabled}
-          className="w-full rounded border border-zinc-700 bg-black px-3 py-2 text-sm text-white focus:border-indigo-400 focus:outline-none disabled:opacity-50"
+          className="w-full rounded border border-zinc-800 bg-black px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none disabled:opacity-50"
         >
           {FONT_OPTIONS.map((f) => (
             <option key={f.value} value={f.value}>
@@ -109,39 +104,41 @@ export function StylePanel({
         </select>
       </Row>
 
-      <Row label="Size" hint="Pixels at 1080p reference — scales to any aspect">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <Row label="Size">
+        <div className="flex flex-wrap items-center gap-1">
           {SIZE_PRESETS.map((p) => (
             <button
               key={p.value}
               type="button"
               onClick={() => setCaption({ size_px: p.value })}
               disabled={disabled}
-              className={`rounded px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+              className={`rounded px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
                 cs.size_px === p.value
                   ? "bg-indigo-500 text-white"
-                  : "border border-zinc-700 text-zinc-300 hover:border-zinc-500"
+                  : "border border-zinc-800 text-zinc-300 hover:border-zinc-600"
               }`}
             >
-              {p.label} · {p.value}
+              {p.label}
             </button>
           ))}
-          <input
-            type="number"
-            min={40}
-            max={320}
-            step={2}
-            value={cs.size_px}
-            onChange={(e) => {
-              const n = parseInt(e.target.value || "0", 10);
-              if (!Number.isFinite(n)) return;
-              setCaption({ size_px: Math.max(40, Math.min(320, n)) });
-            }}
-            disabled={disabled}
-            className="w-20 rounded border border-zinc-700 bg-black px-2 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none disabled:opacity-50"
-            title="Custom pixel size (40–320)"
-          />
-          <span className="text-[10px] text-zinc-500">px</span>
+          <div className="ml-1 flex items-center gap-1 rounded border border-zinc-800 bg-black pl-2 pr-1">
+            <input
+              type="number"
+              min={40}
+              max={320}
+              step={2}
+              value={cs.size_px}
+              onChange={(e) => {
+                const n = parseInt(e.target.value || "0", 10);
+                if (!Number.isFinite(n)) return;
+                setCaption({ size_px: Math.max(40, Math.min(320, n)) });
+              }}
+              disabled={disabled}
+              className="w-12 bg-transparent py-1 text-[11px] text-white focus:outline-none disabled:opacity-50"
+              title="Custom pixel size (40–320)"
+            />
+            <span className="pr-1 text-[10px] text-zinc-500">px</span>
+          </div>
         </div>
       </Row>
 
@@ -154,25 +151,26 @@ export function StylePanel({
         />
       </Row>
 
-      <Row label="Text color">
-        <Swatches
-          value={cs.color_text}
-          options={TEXT_SWATCHES}
-          onChange={(v) => setCaption({ color_text: v })}
-          disabled={disabled}
-        />
+      <Row label="Colors">
+        <div className="flex flex-wrap items-center gap-4">
+          <ColorGroup
+            label="Fill"
+            value={cs.color_text}
+            options={TEXT_SWATCHES}
+            onChange={(v) => setCaption({ color_text: v })}
+            disabled={disabled}
+          />
+          <ColorGroup
+            label="Outline"
+            value={cs.color_outline}
+            options={OUTLINE_SWATCHES}
+            onChange={(v) => setCaption({ color_outline: v })}
+            disabled={disabled}
+          />
+        </div>
       </Row>
 
-      <Row label="Outline">
-        <Swatches
-          value={cs.color_outline}
-          options={OUTLINE_SWATCHES}
-          onChange={(v) => setCaption({ color_outline: v })}
-          disabled={disabled}
-        />
-      </Row>
-
-      <Row label="Words at a time" hint="Fewer = punchier, less overlap">
+      <Row label="Words">
         <Chips
           value={String(cs.words_per_chunk)}
           options={[
@@ -192,20 +190,62 @@ export function StylePanel({
 
 function Row({
   label,
-  hint,
   children,
 }: {
   label: string;
-  hint?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-[140px_1fr] sm:items-center">
-      <div>
-        <div className="text-xs font-medium text-zinc-400">{label}</div>
-        {hint ? <div className="text-[10px] text-zinc-600">{hint}</div> : null}
+    <div className="grid grid-cols-[72px_1fr] items-center gap-3">
+      <div className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+        {label}
       </div>
-      <div>{children}</div>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+function ColorGroup({
+  label,
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  value: string;
+  options: string[];
+  onChange: (v: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-[10px] uppercase tracking-wide text-zinc-600">
+        {label}
+      </span>
+      {options.map((c) => (
+        <button
+          key={c}
+          type="button"
+          onClick={() => onChange(c)}
+          disabled={disabled}
+          className={`h-5 w-5 rounded-full border transition disabled:opacity-50 ${
+            c.toLowerCase() === value.toLowerCase()
+              ? "border-indigo-400 ring-2 ring-indigo-400/40"
+              : "border-zinc-700 hover:border-zinc-400"
+          }`}
+          style={{ backgroundColor: c }}
+          title={c}
+        />
+      ))}
+      <input
+        type="color"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        className="h-5 w-5 cursor-pointer rounded border border-zinc-700 bg-transparent disabled:opacity-50"
+        title="Custom color"
+      />
     </div>
   );
 }
@@ -222,7 +262,7 @@ function Chips<T extends string>({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-wrap gap-1">
       {options.map((o) => (
         <button
           key={o.value}
@@ -230,10 +270,10 @@ function Chips<T extends string>({
           onClick={() => onChange(o.value)}
           disabled={disabled}
           title={o.hint}
-          className={`rounded px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+          className={`rounded px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
             o.value === value
               ? "bg-indigo-500 text-white"
-              : "border border-zinc-700 text-zinc-300 hover:border-zinc-500"
+              : "border border-zinc-800 text-zinc-300 hover:border-zinc-600"
           }`}
         >
           {o.label}
@@ -243,42 +283,3 @@ function Chips<T extends string>({
   );
 }
 
-function Swatches({
-  value,
-  options,
-  onChange,
-  disabled,
-}: {
-  value: string;
-  options: string[];
-  onChange: (v: string) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      {options.map((c) => (
-        <button
-          key={c}
-          type="button"
-          onClick={() => onChange(c)}
-          disabled={disabled}
-          className={`h-8 w-8 rounded-full border-2 transition disabled:opacity-50 ${
-            c.toLowerCase() === value.toLowerCase()
-              ? "border-indigo-400 ring-2 ring-indigo-400/40"
-              : "border-zinc-700 hover:border-zinc-400"
-          }`}
-          style={{ backgroundColor: c }}
-          title={c}
-        />
-      ))}
-      <input
-        type="color"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={disabled}
-        className="h-8 w-8 cursor-pointer rounded border border-zinc-700 bg-transparent disabled:opacity-50"
-        title="Custom color"
-      />
-    </div>
-  );
-}
