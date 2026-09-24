@@ -402,6 +402,147 @@ export async function getSignedUrlsForProject(
 }
 
 /**
+ * Ask Claude for a fresh caption for a single clip using the raw
+ * whisper transcript we already stored. Doesn't re-analyze the whole
+ * project — direct Anthropic API call from the server, one clip's
+ * worth of context, ~$0.01 per shot.
+ */
+export async function regenerateClipCaption(
+  clipId: string,
+): Promise<{ ok: boolean; caption?: string; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const apiKey = env.anthropic.apiKey;
+  if (!apiKey) {
+    return {
+      ok: false,
+      error: "Server missing ANTHROPIC_API_KEY.",
+    };
+  }
+
+  // Pull clip + parent project (for speakers hint).
+  const { data: clip } = await supabase
+    .from("clips")
+    .select(
+      "id, project_id, user_id, title, speaker_label, pull_quote, transcript_raw, transcript_excerpt",
+    )
+    .eq("id", clipId)
+    .single();
+  if (!clip) return { ok: false, error: "Clip not found." };
+  if (clip.user_id !== user.id) return { ok: false, error: "Not yours." };
+
+  const raw = (clip.transcript_raw || clip.transcript_excerpt || "").trim();
+  if (!raw) {
+    return {
+      ok: false,
+      error:
+        "No transcript stored for this clip — re-analyze the project to enable regenerating captions.",
+    };
+  }
+
+  const { data: project } = await supabase
+    .from("projects")
+    .select("speakers")
+    .eq("id", clip.project_id)
+    .single();
+  const speakersRaw = (project?.speakers as { raw?: string } | null)?.raw ?? "";
+
+  const system = CAPTION_ONLY_SYSTEM;
+  const userMsg = buildCaptionUserMessage({
+    title: clip.title ?? "",
+    speaker: clip.speaker_label ?? "",
+    speakersNote: speakersRaw,
+    pullQuote: clip.pull_quote ?? "",
+    transcript: raw,
+  });
+
+  let captionText = "";
+  try {
+    const resp = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-5",
+        max_tokens: 2000,
+        system,
+        messages: [{ role: "user", content: userMsg }],
+      }),
+    });
+    if (!resp.ok) {
+      const txt = (await resp.text()).slice(0, 400);
+      return { ok: false, error: `Anthropic ${resp.status}: ${txt}` };
+    }
+    const body = (await resp.json()) as {
+      content?: Array<{ type: string; text?: string }>;
+    };
+    captionText = (body.content ?? [])
+      .filter((b) => b.type === "text")
+      .map((b) => b.text ?? "")
+      .join("")
+      .trim();
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : "Regenerate failed.",
+    };
+  }
+
+  if (!captionText) return { ok: false, error: "Claude returned nothing." };
+
+  const admin = createAdminClient();
+  await admin
+    .from("clips")
+    .update({ caption_x: captionText })
+    .eq("id", clipId);
+
+  revalidatePath(`/project/${clip.project_id}`);
+  return { ok: true, caption: captionText };
+}
+
+const CAPTION_ONLY_SYSTEM = `You are drafting a long-form X (Twitter) post about a single moment from a longer conversation. Your job: write ONE caption in the "BigBrainBizness" voice — crisp, quote-driven, no fluff, no emojis, no hashtags.
+
+Structure:
+1. Opening hook: "Speaker name on [angle]:" (ends with a colon)
+2. 1-3 sentences of setup, paraphrased from the transcript
+3. Quote-and-narrative alternation. Every "double-quoted" phrase must be verbatim from the transcript. Attribute quotes ("He explains:", "She recalls:")
+4. Closing takeaway in your own voice (no quotes), 1-2 sentences
+
+Rules:
+- Sentence case throughout
+- No emojis, no hashtags, no "thread" formatting
+- 350-500 words
+- Every direct quote is verbatim from the transcript. Never paraphrase inside quotation marks.
+- If the transcript is thin, keep the caption shorter — do not invent context.
+- Output ONLY the caption text. No preamble, no explanation, no JSON.`;
+
+function buildCaptionUserMessage(input: {
+  title: string;
+  speaker: string;
+  speakersNote: string;
+  pullQuote: string;
+  transcript: string;
+}): string {
+  const parts: string[] = [];
+  if (input.title) parts.push(`Clip topic hint: ${input.title}`);
+  if (input.speaker) parts.push(`Main speaker in this clip: ${input.speaker}`);
+  if (input.speakersNote) parts.push(`Speakers context: ${input.speakersNote}`);
+  if (input.pullQuote)
+    parts.push(`Previous pull-quote candidate: "${input.pullQuote}"`);
+  parts.push("");
+  parts.push("Transcript of this clip (verbatim, from Whisper):");
+  parts.push(input.transcript);
+  return parts.join("\n");
+}
+
+/**
  * Save a hand-edited caption back to the clip. Only the X caption is
  * user-editable today — the other platforms are wired but not exposed
  * in the UI yet.

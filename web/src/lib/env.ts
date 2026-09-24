@@ -56,4 +56,9 @@ export const env = {
       return process.env.RESEND_FROM_EMAIL || undefined;
     },
   },
+  anthropic: {
+    get apiKey() {
+      return process.env.ANTHROPIC_API_KEY || undefined;
+    },
+  },
 } as const;

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 
 import {
+  regenerateClipCaption,
   retryRenderClip,
   startRender,
   toggleClipSelected,
@@ -726,6 +727,8 @@ function CaptionEditor({
     "idle",
   );
   const [copied, setCopied] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
+  const [regenError, setRegenError] = useState<string | null>(null);
 
   useEffect(() => {
     setValue(initial);
@@ -749,6 +752,25 @@ function CaptionEditor({
     setTimeout(() => setCopied(false), 1500);
   }
 
+  async function onRegenerate() {
+    if (regenerating) return;
+    setRegenError(null);
+    setRegenerating(true);
+    try {
+      const res = await regenerateClipCaption(clipId);
+      if (!res.ok || !res.caption) {
+        setRegenError(res.error ?? "Regenerate failed.");
+        return;
+      }
+      setValue(res.caption);
+      onChange(res.caption);
+      setStatus("saved");
+      setTimeout(() => setStatus("idle"), 1200);
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
   return (
     <div className="rounded-md border border-zinc-800 bg-zinc-950">
       <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
@@ -756,13 +778,15 @@ function CaptionEditor({
           Caption
         </span>
         <span className="text-[11px] text-zinc-600">
-          {status === "saving"
-            ? "Saving…"
-            : status === "saved"
-              ? "Saved ✓"
-              : status === "error"
-                ? "Save failed"
-                : `${value.length} chars`}
+          {regenerating
+            ? "Regenerating…"
+            : status === "saving"
+              ? "Saving…"
+              : status === "saved"
+                ? "Saved ✓"
+                : status === "error"
+                  ? "Save failed"
+                  : `${value.length} chars`}
         </span>
       </div>
       <textarea
@@ -772,7 +796,8 @@ function CaptionEditor({
           if (value !== initial) persist(value);
         }}
         rows={rows}
-        className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
+        disabled={regenerating}
+        className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed text-zinc-200 placeholder:text-zinc-600 focus:outline-none disabled:opacity-60"
         placeholder="Caption goes here…"
       />
       {pullQuote ? (
@@ -780,7 +805,35 @@ function CaptionEditor({
           Key line: &ldquo;{pullQuote}&rdquo;
         </div>
       ) : null}
-      <div className="flex items-center justify-end border-t border-zinc-800 px-3 py-2">
+      {regenError ? (
+        <div className="border-t border-red-900/60 bg-red-950/20 px-3 py-2 text-[11px] text-red-300">
+          {regenError}
+        </div>
+      ) : null}
+      <div className="flex items-center justify-between border-t border-zinc-800 px-3 py-2">
+        <button
+          type="button"
+          onClick={onRegenerate}
+          disabled={regenerating}
+          title="Ask Claude for a fresh caption from the raw transcript"
+          className="flex items-center gap-1.5 rounded border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-600 disabled:opacity-50"
+        >
+          <svg
+            aria-hidden
+            viewBox="0 0 24 24"
+            className={`h-3 w-3 ${regenerating ? "animate-spin" : ""}`}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M4 4v6h6M20 20v-6h-6M20 8A8 8 0 0 0 6 5.3M4 16a8 8 0 0 0 14 2.7"
+            />
+          </svg>
+          {regenerating ? "Regenerating…" : "Regenerate"}
+        </button>
         <button
           type="button"
           onClick={onCopy}
