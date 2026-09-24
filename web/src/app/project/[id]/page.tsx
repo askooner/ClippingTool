@@ -192,6 +192,7 @@ async function RenderingView({ projectId }: { projectId: string }) {
   const clips = selected ?? [];
   return (
     <RenderProgress
+      projectId={projectId}
       clips={clips.map((c) => ({
         id: c.id,
         index: c.candidate_index,

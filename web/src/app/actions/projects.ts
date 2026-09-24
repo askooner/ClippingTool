@@ -259,6 +259,52 @@ export async function updateClipStyle(
  * Adjust the start/end seconds of a clip that hasn't been rendered
  * yet. Enforces 5-180s duration and start < end.
  */
+/**
+ * Bail out of an in-flight render pass. Sets project.status back to
+ * awaiting_selection and rewrites any currently-rendering clips to
+ * pending so they don't show as in-flight in the UI.
+ *
+ * IMPORTANT: renders already picked up by the Modal worker will
+ * still finish in the background — we can't stop a Modal function
+ * mid-call. The finishing clips will land in the project as "done";
+ * the user can delete them or use them if useful. Copy on the
+ * confirm dialog is honest about this.
+ */
+export async function cancelRender(
+  projectId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const { data: project } = await supabase
+    .from("projects")
+    .select("user_id, status")
+    .eq("id", projectId)
+    .single();
+  if (!project) return { ok: false, error: "Project not found." };
+  if (project.user_id !== user.id) return { ok: false, error: "Not yours." };
+  if (project.status !== "rendering") {
+    return { ok: false, error: "Nothing to cancel." };
+  }
+
+  const admin = createAdminClient();
+  await admin
+    .from("projects")
+    .update({ status: "awaiting_selection", updated_at: new Date().toISOString() })
+    .eq("id", projectId);
+  await admin
+    .from("clips")
+    .update({ render_status: "pending" })
+    .eq("project_id", projectId)
+    .eq("render_status", "rendering");
+
+  revalidatePath(`/project/${projectId}`);
+  return { ok: true };
+}
+
 export async function updateClipRange(
   clipId: string,
   startSeconds: number,
