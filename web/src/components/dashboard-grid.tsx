@@ -353,7 +353,9 @@ function ProjectMenu({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [busy, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -365,64 +367,184 @@ function ProjectMenu({
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
 
-  function onDelete(e: React.MouseEvent) {
+  function requestDelete(e: React.MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
-    if (!confirm(`Delete "${title}" and all its clips? This can't be undone.`)) {
-      return;
-    }
+    setOpen(false);
+    setConfirming(true);
+  }
+
+  function confirmDelete() {
+    setError(null);
     startTransition(async () => {
       const res = await deleteProject(projectId);
       if (!res.ok) {
-        alert(res.error ?? "Delete failed.");
+        setError(res.error ?? "Delete failed.");
         return;
       }
+      setConfirming(false);
       router.refresh();
     });
   }
 
   return (
-    <div className="relative" ref={ref}>
-      <button
-        type="button"
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setOpen((prev) => !prev);
-        }}
-        aria-label="Project menu"
-        className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white/80 backdrop-blur hover:bg-black/80"
+    <>
+      <div className="relative" ref={ref}>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen((prev) => !prev);
+          }}
+          aria-label="Project menu"
+          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white/80 backdrop-blur hover:bg-black/80"
+        >
+          <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="currentColor">
+            <circle cx="4" cy="10" r="1.6" />
+            <circle cx="10" cy="10" r="1.6" />
+            <circle cx="16" cy="10" r="1.6" />
+          </svg>
+        </button>
+        {open ? (
+          <div className="absolute right-0 top-9 z-20 w-44 overflow-hidden rounded-md border border-zinc-800 bg-zinc-950 shadow-xl">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setOpen(false);
+                onRename();
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-zinc-200 hover:bg-zinc-900"
+            >
+              Rename
+            </button>
+            <button
+              type="button"
+              onClick={requestDelete}
+              className="flex w-full items-center gap-2 border-t border-zinc-800 px-3 py-2 text-left text-xs text-red-300 hover:bg-red-950/40"
+            >
+              Delete project
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {confirming ? (
+        <ConfirmDeleteDialog
+          title={title}
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            if (busy) return;
+            setConfirming(false);
+            setError(null);
+          }}
+          onConfirm={confirmDelete}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function ConfirmDeleteDialog({
+  title,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  busy: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") onCancel();
+    }
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+    };
+  }, [onCancel]);
+
+  return (
+    <div
+      // Root swallows link/card click so this doesn't accidentally
+      // navigate to the project underneath.
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+    >
+      <div
+        role="button"
+        tabIndex={-1}
+        aria-label="Close"
+        onClick={onCancel}
+        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="relative w-full max-w-md overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl"
       >
-        <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="currentColor">
-          <circle cx="4" cy="10" r="1.6" />
-          <circle cx="10" cy="10" r="1.6" />
-          <circle cx="16" cy="10" r="1.6" />
-        </svg>
-      </button>
-      {open ? (
-        <div className="absolute right-0 top-9 z-20 w-44 overflow-hidden rounded-md border border-zinc-800 bg-zinc-950 shadow-xl">
+        <div className="p-5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500/15">
+            <svg
+              viewBox="0 0 24 24"
+              className="h-5 w-5 text-red-400"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M3 6h18M8 6v-.5A2.5 2.5 0 0 1 10.5 3h3A2.5 2.5 0 0 1 16 5.5V6m-8 0v13a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V6"
+              />
+            </svg>
+          </div>
+          <h2 className="mt-4 text-lg font-semibold text-white">
+            Delete this project?
+          </h2>
+          <p className="mt-1.5 text-sm text-zinc-400">
+            <span className="text-zinc-200">&ldquo;{title}&rdquo;</span> and
+            every clip inside it (rendered + candidates) will be permanently
+            removed, along with the source and clip files in storage. This
+            can&rsquo;t be undone.
+          </p>
+          {error ? (
+            <div className="mt-4 rounded border border-red-900/60 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+              {error}
+            </div>
+          ) : null}
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-zinc-900 bg-zinc-950/60 p-3">
           <button
             type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setOpen(false);
-              onRename();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-zinc-200 hover:bg-zinc-900"
+            onClick={onCancel}
+            disabled={busy}
+            className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
           >
-            Rename
+            Cancel
           </button>
           <button
             type="button"
+            onClick={onConfirm}
             disabled={busy}
-            onClick={onDelete}
-            className="flex w-full items-center gap-2 border-t border-zinc-800 px-3 py-2 text-left text-xs text-red-300 hover:bg-red-950/40 disabled:opacity-50"
+            className="rounded-md bg-red-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-400 disabled:opacity-50"
           >
             {busy ? "Deleting…" : "Delete project"}
           </button>
         </div>
-      ) : null}
+      </div>
     </div>
   );
 }
