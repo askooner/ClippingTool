@@ -12,6 +12,7 @@ import {
 } from "@/app/actions/projects";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
 import { StylePreview } from "@/components/style-preview";
+import { VideoPlayer } from "@/components/video-player";
 
 export type BoardClip = {
   id: string;
@@ -696,17 +697,7 @@ function VideoPane({ videoUrl }: { videoUrl: string | undefined }) {
       </div>
     );
   }
-  return (
-    <div className="overflow-hidden rounded-lg border border-zinc-800 bg-black">
-      <video
-        src={videoUrl}
-        controls
-        playsInline
-        preload="metadata"
-        className="block h-auto w-full max-h-[560px] object-contain"
-      />
-    </div>
-  );
+  return <VideoPlayer src={videoUrl} />;
 }
 
 function CaptionEditor({
