@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 
 import { env } from "@/lib/env";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -222,12 +221,130 @@ export async function toggleClipSelected(
   if (error) throw new Error(error.message);
 }
 
-export async function deleteProject(projectId: string): Promise<void> {
+export async function deleteProject(
+  projectId: string,
+): Promise<{ ok: boolean; error?: string }> {
   const supabase = await createClient();
-  const { error } = await supabase.from("projects").delete().eq("id", projectId);
-  if (error) throw new Error(error.message);
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  // Confirm ownership before we touch anything.
+  const { data: project } = await supabase
+    .from("projects")
+    .select("id, user_id")
+    .eq("id", projectId)
+    .single();
+  if (!project) return { ok: false, error: "Project not found." };
+  if (project.user_id !== user.id) return { ok: false, error: "Not yours." };
+
+  const admin = createAdminClient();
+  const prefix = `${user.id}/${projectId}`;
+
+  // Wipe storage: uploads/ and clips/ folders under this project id.
+  // list() returns an array of objects; remove() takes an array of
+  // full paths. Best-effort — never fail the DB delete because a
+  // storage cleanup failed.
+  for (const bucket of ["uploads", "clips"] as const) {
+    try {
+      const { data: files } = await admin.storage.from(bucket).list(prefix);
+      if (files && files.length) {
+        const paths = files.map((f) => `${prefix}/${f.name}`);
+        await admin.storage.from(bucket).remove(paths);
+      }
+    } catch {
+      /* swallow — storage cleanup is opportunistic */
+    }
+  }
+
+  // Cascade delete: FK on clips references projects on delete cascade
+  // in the schema, so this single row delete wipes the whole graph.
+  const { error } = await admin
+    .from("projects")
+    .delete()
+    .eq("id", projectId);
+  if (error) return { ok: false, error: error.message };
+
   revalidatePath("/dashboard");
-  redirect("/dashboard");
+  return { ok: true };
+}
+
+/**
+ * Update just the title of a project. Trims + caps at 200 chars.
+ */
+export async function renameProject(
+  projectId: string,
+  title: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const clean = title.trim().slice(0, 200);
+  if (!clean) return { ok: false, error: "Title can't be empty." };
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("projects")
+    .update({ title: clean, updated_at: new Date().toISOString() })
+    .eq("id", projectId)
+    .eq("user_id", user.id);
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/dashboard");
+  revalidatePath(`/project/${projectId}`);
+  return { ok: true };
+}
+
+/**
+ * Reset a single clip back to render_status='pending' and kick the
+ * worker. Used to retry a failed render without going back through
+ * the candidate selection flow.
+ */
+export async function retryRenderClip(
+  clipId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const { data: clip } = await supabase
+    .from("clips")
+    .select("id, project_id, user_id")
+    .eq("id", clipId)
+    .single();
+  if (!clip) return { ok: false, error: "Clip not found." };
+  if (clip.user_id !== user.id) return { ok: false, error: "Not yours." };
+
+  const admin = createAdminClient();
+  await admin
+    .from("clips")
+    .update({
+      render_status: "pending",
+      error_message: null,
+      selected: true,
+    })
+    .eq("id", clipId);
+
+  await admin
+    .from("projects")
+    .update({ status: "rendering", updated_at: new Date().toISOString() })
+    .eq("id", clip.project_id);
+
+  const result = await callModal(
+    env.modal.renderUrl,
+    { project_id: clip.project_id },
+    "render",
+  );
+  if (!result.ok) return { ok: false, error: result.error };
+
+  revalidatePath(`/project/${clip.project_id}`);
+  return { ok: true };
 }
 
 /**

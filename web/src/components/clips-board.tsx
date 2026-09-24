@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 
 import {
+  retryRenderClip,
   startRender,
   toggleClipSelected,
   updateClipCaption,
@@ -424,15 +425,8 @@ function MainPane({
   );
 
   const failureBox =
-    clip.render_status === "failed" && clip.error_message ? (
-      <details className="rounded border border-red-900/60 bg-red-950/20 p-3 text-xs">
-        <summary className="cursor-pointer text-red-300">
-          Show last error
-        </summary>
-        <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-red-200/90">
-          {clip.error_message}
-        </pre>
-      </details>
+    clip.render_status === "failed" ? (
+      <FailureBox clipId={clip.id} errorMessage={clip.error_message} />
     ) : null;
 
   // Rendered layout: video on the left, caption + fidelity on the
@@ -790,6 +784,57 @@ function FidelityPanel({
         <div className="border-t border-zinc-800 px-3 py-3">
           <p className="whitespace-pre-wrap text-zinc-300">{rawTranscript}</p>
         </div>
+      ) : null}
+    </div>
+  );
+}
+
+function FailureBox({
+  clipId,
+  errorMessage,
+}: {
+  clipId: string;
+  errorMessage: string | null;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  async function onRetry() {
+    setBusy(true);
+    setNote(null);
+    const res = await retryRenderClip(clipId);
+    setBusy(false);
+    if (!res.ok) {
+      setNote(res.error ?? "Retry failed.");
+      return;
+    }
+    router.refresh();
+  }
+
+  return (
+    <div className="rounded-md border border-red-900/60 bg-red-950/20 p-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium text-red-300">This clip failed to render</span>
+        <button
+          type="button"
+          onClick={onRetry}
+          disabled={busy}
+          className="rounded bg-red-500/20 px-2.5 py-1 text-red-200 hover:bg-red-500/30 disabled:opacity-50"
+        >
+          {busy ? "Retrying…" : "Retry render"}
+        </button>
+      </div>
+      {note ? <div className="mt-2 text-red-200">{note}</div> : null}
+      {errorMessage ? (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-red-300">
+            Show last error
+          </summary>
+          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-red-200/90">
+            {errorMessage}
+          </pre>
+        </details>
       ) : null}
     </div>
   );

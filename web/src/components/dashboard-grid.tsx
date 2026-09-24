@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+
+import { deleteProject, renameProject } from "@/app/actions/projects";
 
 export type DashProject = {
   id: string;
@@ -119,6 +122,33 @@ function ProjectCard({ project }: { project: DashProject }) {
   const ready = clips.filter((c) => c.render_status === "done").length;
   const failed = clips.filter((c) => c.render_status === "failed").length;
   const rendering = clips.filter((c) => c.render_status === "rendering").length;
+  const [renaming, setRenaming] = useState(false);
+  const [localTitle, setLocalTitle] = useState(friendlyTitle(project));
+
+  useEffect(() => {
+    setLocalTitle(friendlyTitle(project));
+  }, [project]);
+
+  if (renaming) {
+    return (
+      <div className="group relative flex flex-col overflow-hidden rounded-xl border border-indigo-500/50 bg-zinc-950">
+        <Poster
+          thumbnailUrl={project.thumbnail_url}
+          kind={project.source_kind}
+          title={friendlyTitle(project)}
+        />
+        <RenameForm
+          projectId={project.id}
+          initial={localTitle}
+          onDone={(next) => {
+            if (next) setLocalTitle(next);
+            setRenaming(false);
+          }}
+          onCancel={() => setRenaming(false)}
+        />
+      </div>
+    );
+  }
 
   return (
     <Link
@@ -131,8 +161,13 @@ function ProjectCard({ project }: { project: DashProject }) {
         title={friendlyTitle(project)}
       />
 
-      <div className="absolute right-3 top-3">
+      <div className="absolute right-3 top-3 flex items-center gap-2">
         <StatusPill status={project.status} />
+        <ProjectMenu
+          projectId={project.id}
+          title={friendlyTitle(project)}
+          onRename={() => setRenaming(true)}
+        />
       </div>
 
       {total > 0 ? (
@@ -305,4 +340,157 @@ function hashHue(s: string): number {
     h |= 0;
   }
   return Math.abs(h) % 360;
+}
+
+function ProjectMenu({
+  projectId,
+  title,
+  onRename,
+}: {
+  projectId: string;
+  title: string;
+  onRename: () => void;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [busy, startTransition] = useTransition();
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onDoc(e: MouseEvent) {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [open]);
+
+  function onDelete(e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!confirm(`Delete "${title}" and all its clips? This can't be undone.`)) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await deleteProject(projectId);
+      if (!res.ok) {
+        alert(res.error ?? "Delete failed.");
+        return;
+      }
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen((prev) => !prev);
+        }}
+        aria-label="Project menu"
+        className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white/80 backdrop-blur hover:bg-black/80"
+      >
+        <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="currentColor">
+          <circle cx="4" cy="10" r="1.6" />
+          <circle cx="10" cy="10" r="1.6" />
+          <circle cx="16" cy="10" r="1.6" />
+        </svg>
+      </button>
+      {open ? (
+        <div className="absolute right-0 top-9 z-20 w-44 overflow-hidden rounded-md border border-zinc-800 bg-zinc-950 shadow-xl">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+              onRename();
+            }}
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-zinc-200 hover:bg-zinc-900"
+          >
+            Rename
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onDelete}
+            className="flex w-full items-center gap-2 border-t border-zinc-800 px-3 py-2 text-left text-xs text-red-300 hover:bg-red-950/40 disabled:opacity-50"
+          >
+            {busy ? "Deleting…" : "Delete project"}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RenameForm({
+  projectId,
+  initial,
+  onDone,
+  onCancel,
+}: {
+  projectId: string;
+  initial: string;
+  onDone: (nextTitle: string | null) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const [busy, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const clean = value.trim();
+        if (!clean) {
+          setError("Give it a name.");
+          return;
+        }
+        startTransition(async () => {
+          const res = await renameProject(projectId, clean);
+          if (!res.ok) {
+            setError(res.error ?? "Rename failed.");
+            return;
+          }
+          onDone(clean);
+          router.refresh();
+        });
+      }}
+      className="flex flex-col gap-2 p-3"
+    >
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        autoFocus
+        maxLength={200}
+        className="w-full rounded border border-zinc-800 bg-black px-2 py-1.5 text-sm text-white focus:border-indigo-400 focus:outline-none"
+      />
+      {error ? (
+        <div className="text-[10px] text-red-400">{error}</div>
+      ) : null}
+      <div className="flex justify-end gap-2 text-xs">
+        <button
+          type="button"
+          onClick={() => onCancel()}
+          className="rounded border border-zinc-800 px-2 py-1 text-zinc-400 hover:border-zinc-600"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={busy}
+          className="rounded bg-indigo-500 px-2.5 py-1 font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+        >
+          {busy ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </form>
+  );
 }
