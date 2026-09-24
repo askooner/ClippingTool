@@ -1,0 +1,850 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { updateClipRange } from "@/app/actions/projects";
+import type { RenderStyle } from "@/components/style-panel";
+
+/**
+ * Full clip preview + trim editor for candidate clips.
+ *
+ * URL projects: YouTube iframe embed with API control.
+ * Upload projects: <video> with signed URL to source in Supabase.
+ *
+ * Timeline: two draggable trim handles + playhead. Click to seek.
+ * Play/pause loops between the trim handles when "Loop clip" is on
+ * (default), so a hit-play preview shows the clip you'd render.
+ *
+ * Caption overlay: sits above the player, styled with the current
+ * RenderStyle (font, size, color, position), showing the pull-quote
+ * (chunked by words_per_chunk) so you see what the burned caption
+ * will look like on the actual footage.
+ */
+export function ClipPreview({
+  clipId,
+  sourceKind,
+  sourceRef,
+  uploadUrl,
+  startSeconds,
+  endSeconds,
+  pullQuote,
+  style,
+  onRangeChange,
+  disabled,
+}: {
+  clipId: string;
+  sourceKind: "youtube_url" | "upload";
+  sourceRef: string;
+  uploadUrl: string | null;
+  startSeconds: number;
+  endSeconds: number;
+  pullQuote: string | null;
+  style: RenderStyle;
+  onRangeChange: (start: number, end: number) => void;
+  disabled?: boolean;
+}) {
+  // Local editable range — pushed to the server (debounced) on
+  // release so scrubbing feels instant.
+  const [start, setStart] = useState(startSeconds);
+  const [end, setEnd] = useState(endSeconds);
+  const [current, setCurrent] = useState(startSeconds);
+  const [playing, setPlaying] = useState(false);
+  const [loopClip, setLoopClip] = useState(true);
+  const [saveState, setSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setStart(startSeconds);
+    setEnd(endSeconds);
+    setCurrent(startSeconds);
+  }, [clipId, startSeconds, endSeconds]);
+
+  function commitRange(nextStart: number, nextEnd: number) {
+    let s = Math.max(0, Math.round(nextStart * 10) / 10);
+    let e = Math.max(0, Math.round(nextEnd * 10) / 10);
+    if (e - s < 5) {
+      if (nextStart !== start) s = Math.max(0, e - 5);
+      else e = s + 5;
+    }
+    if (e - s > 180) {
+      if (nextStart !== start) s = e - 180;
+      else e = s + 180;
+    }
+    setStart(s);
+    setEnd(e);
+    if (current < s) setCurrent(s);
+    if (current > e) setCurrent(e);
+
+    setSaveError(null);
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(async () => {
+      setSaveState("saving");
+      const res = await updateClipRange(clipId, s, e);
+      if (!res.ok) {
+        setSaveError(res.error ?? "Save failed.");
+        setSaveState("error");
+        return;
+      }
+      onRangeChange(s, e);
+      setSaveState("saved");
+      setTimeout(() => setSaveState("idle"), 1200);
+    }, 400);
+  }
+
+  // Duration to display in the timeline. For URL: unknown-until-
+  // loaded; we default to endSeconds+30s as a working scale, then
+  // update when the player reports duration.
+  const [sourceDuration, setSourceDuration] = useState<number>(
+    Math.max(endSeconds + 30, 60),
+  );
+
+  // Player refs / handlers (delegated to child by kind).
+  const playerHandleRef = useRef<{
+    seek: (s: number) => void;
+    play: () => void;
+    pause: () => void;
+  } | null>(null);
+
+  function seek(s: number) {
+    setCurrent(s);
+    playerHandleRef.current?.seek(s);
+  }
+  function play() {
+    playerHandleRef.current?.play();
+  }
+  function pause() {
+    playerHandleRef.current?.pause();
+  }
+
+  // Loop enforcement: when current time steps outside [start,end]
+  // and loopClip is on, seek back to start. When playing past end
+  // without loop, we pause.
+  useEffect(() => {
+    if (!playing) return;
+    if (current > end + 0.1) {
+      if (loopClip) seek(start);
+      else pause();
+    } else if (current < start - 0.1) {
+      seek(start);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, playing]);
+
+  const aspectRatio = style.aspect_ratio;
+  // We show the source at its NATURAL ratio (16:9 for most YouTube)
+  // but position captions using the same math the ffmpeg render
+  // will use on the target aspect.
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+      <div className="relative flex justify-center overflow-hidden rounded-md bg-black">
+        <div className="relative w-full max-w-3xl">
+          <div
+            className="relative w-full"
+            style={{ aspectRatio: "16 / 9" }}
+          >
+            {sourceKind === "youtube_url" ? (
+              <YouTubePlayer
+                sourceRef={sourceRef}
+                start={start}
+                end={end}
+                loopClip={loopClip}
+                onReady={(handle) => {
+                  playerHandleRef.current = handle;
+                }}
+                onTime={setCurrent}
+                onDuration={setSourceDuration}
+                onPlayingChange={setPlaying}
+              />
+            ) : (
+              <NativeVideoPlayer
+                src={uploadUrl ?? ""}
+                start={start}
+                end={end}
+                loopClip={loopClip}
+                onReady={(handle) => {
+                  playerHandleRef.current = handle;
+                }}
+                onTime={setCurrent}
+                onDuration={setSourceDuration}
+                onPlayingChange={setPlaying}
+              />
+            )}
+            <CaptionOverlay
+              pullQuote={pullQuote}
+              style={style}
+              currentInClip={Math.max(0, current - start)}
+              clipDuration={end - start}
+            />
+            <div className="pointer-events-none absolute inset-0 border-2 border-transparent">
+              <AspectFrame aspect={aspectRatio} />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <TransportBar
+        current={current}
+        start={start}
+        end={end}
+        playing={playing}
+        onTogglePlay={() => (playing ? pause() : play())}
+        loopClip={loopClip}
+        onLoopChange={setLoopClip}
+        saveState={saveState}
+        saveError={saveError}
+      />
+
+      <Timeline
+        duration={sourceDuration}
+        current={current}
+        start={start}
+        end={end}
+        disabled={disabled}
+        onSeek={(s) => seek(s)}
+        onChangeStart={(s) => commitRange(s, end)}
+        onChangeEnd={(e) => commitRange(start, e)}
+      />
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        <NudgeRow
+          label="Start"
+          seconds={start}
+          onCommit={(v) => commitRange(v, end)}
+          disabled={disabled}
+        />
+        <NudgeRow
+          label="End"
+          seconds={end}
+          onCommit={(v) => commitRange(start, v)}
+          disabled={disabled}
+        />
+      </div>
+    </div>
+  );
+}
+
+function AspectFrame({ aspect }: { aspect: string }) {
+  // Draw a translucent guide showing what the render aspect will
+  // crop from the 16:9 source.
+  const r = aspectToRatio(aspect);
+  const sourceR = 16 / 9;
+  let widthPct = 100;
+  let heightPct = 100;
+  if (r < sourceR) widthPct = (r / sourceR) * 100;
+  else if (r > sourceR) heightPct = (sourceR / r) * 100;
+  return (
+    <div
+      className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border border-white/25"
+      style={{ width: `${widthPct}%`, height: `${heightPct}%` }}
+    >
+      <div className="absolute -top-6 left-0 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white/80 backdrop-blur">
+        {aspect} render crop
+      </div>
+    </div>
+  );
+}
+
+function CaptionOverlay({
+  pullQuote,
+  style,
+  currentInClip,
+  clipDuration,
+}: {
+  pullQuote: string | null;
+  style: RenderStyle;
+  currentInClip: number;
+  clipDuration: number;
+}) {
+  const cs = style.caption_style;
+  const words = (pullQuote || "This is what your caption will look like.")
+    .split(/\s+/)
+    .filter(Boolean);
+  const chunkSize = Math.max(1, cs.words_per_chunk);
+  const chunks: string[] = [];
+  for (let i = 0; i < words.length; i += chunkSize) {
+    chunks.push(words.slice(i, i + chunkSize).join(" "));
+  }
+  // Cycle through chunks proportional to time-in-clip so captions
+  // advance as the video plays.
+  const activeIndex = clipDuration > 0
+    ? Math.min(
+        chunks.length - 1,
+        Math.floor((currentInClip / clipDuration) * chunks.length),
+      )
+    : 0;
+  const chunk = chunks[Math.max(0, activeIndex)] ?? words.join(" ");
+
+  const fontFamily =
+    cs.font === "anton"
+      ? "var(--font-anton), Impact, 'Arial Narrow Bold', sans-serif"
+      : cs.font === "inter"
+        ? "var(--font-geist-sans), system-ui, sans-serif"
+        : "system-ui, -apple-system, sans-serif";
+  const fontWeight = cs.font === "anton" || cs.font === "sans-bold" ? 700 : 500;
+  const letterSpacing = cs.font === "anton" ? "0.03em" : "0";
+  const textTransform = cs.font === "anton" ? ("uppercase" as const) : ("none" as const);
+
+  const o = cs.color_outline;
+  const outline = [
+    `-2px -2px 0 ${o}`, `2px -2px 0 ${o}`,
+    `-2px 2px 0 ${o}`, `2px 2px 0 ${o}`,
+    `0 -2px 0 ${o}`, `0 2px 0 ${o}`,
+    `-2px 0 0 ${o}`, `2px 0 0 ${o}`,
+    `0 3px 6px rgba(0,0,0,0.55)`,
+  ].join(", ");
+
+  const positionClass =
+    cs.position === "top"
+      ? "items-start pt-[8%]"
+      : cs.position === "middle"
+        ? "items-center"
+        : "items-end pb-[10%]";
+
+  // Font size scales relative to the container's rendered height
+  // (cqh — % of container height).
+  const sizeCqh = (cs.size_px / (style.aspect_ratio === "9:16" ? 1920 : 1080)) * 100;
+
+  return (
+    <div
+      className={`pointer-events-none absolute inset-0 flex justify-center px-[4%] ${positionClass}`}
+      style={{ containerType: "size" }}
+    >
+      <div
+        className="text-center leading-[1.05]"
+        style={{
+          fontFamily,
+          fontSize: `${sizeCqh}cqh`,
+          color: cs.color_text,
+          fontWeight,
+          letterSpacing,
+          textTransform,
+          textShadow: outline,
+          maxWidth: "92%",
+          wordBreak: "break-word",
+        }}
+      >
+        {chunk}
+      </div>
+    </div>
+  );
+}
+
+function TransportBar({
+  current,
+  start,
+  end,
+  playing,
+  onTogglePlay,
+  loopClip,
+  onLoopChange,
+  saveState,
+  saveError,
+}: {
+  current: number;
+  start: number;
+  end: number;
+  playing: boolean;
+  onTogglePlay: () => void;
+  loopClip: boolean;
+  onLoopChange: (next: boolean) => void;
+  saveState: "idle" | "saving" | "saved" | "error";
+  saveError: string | null;
+}) {
+  const duration = end - start;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onTogglePlay}
+          aria-label={playing ? "Pause" : "Play"}
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:bg-white/90"
+        >
+          {playing ? (
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
+              <rect x="6" y="5" width="4" height="14" rx="1" />
+              <rect x="14" y="5" width="4" height="14" rx="1" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+          )}
+        </button>
+        <span className="font-mono text-[11px] tabular-nums text-zinc-300">
+          {formatTime(current)}{" "}
+          <span className="text-zinc-600">
+            / clip {formatTime(start)}–{formatTime(end)} ({formatDurationLong(duration)})
+          </span>
+        </span>
+      </div>
+      <div className="flex items-center gap-3">
+        <label className="flex cursor-pointer items-center gap-1.5 text-zinc-400 hover:text-white">
+          <input
+            type="checkbox"
+            checked={loopClip}
+            onChange={(e) => onLoopChange(e.target.checked)}
+            className="h-3.5 w-3.5 accent-indigo-500"
+          />
+          Loop clip
+        </label>
+        <span
+          className={`text-[11px] ${
+            saveState === "error" ? "text-red-400" : "text-zinc-600"
+          }`}
+        >
+          {saveState === "saving"
+            ? "Saving trim…"
+            : saveState === "saved"
+              ? "Trim saved ✓"
+              : saveState === "error"
+                ? saveError ?? "Save failed"
+                : ""}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Timeline({
+  duration,
+  current,
+  start,
+  end,
+  disabled,
+  onSeek,
+  onChangeStart,
+  onChangeEnd,
+}: {
+  duration: number;
+  current: number;
+  start: number;
+  end: number;
+  disabled?: boolean;
+  onSeek: (s: number) => void;
+  onChangeStart: (s: number) => void;
+  onChangeEnd: (e: number) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<null | "start" | "end" | "seek">(null);
+
+  function toSec(clientX: number): number {
+    const el = trackRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return pct * duration;
+  }
+
+  useEffect(() => {
+    if (!drag) return;
+    function onMove(e: MouseEvent) {
+      const t = toSec(e.clientX);
+      if (drag === "seek") onSeek(t);
+      else if (drag === "start") onChangeStart(t);
+      else if (drag === "end") onChangeEnd(t);
+    }
+    function onUp() {
+      setDrag(null);
+    }
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drag]);
+
+  const startPct = duration > 0 ? (start / duration) * 100 : 0;
+  const endPct = duration > 0 ? (end / duration) * 100 : 0;
+  const currentPct = duration > 0 ? (current / duration) * 100 : 0;
+
+  return (
+    <div className="rounded-md border border-zinc-900 bg-black p-3">
+      <div className="mb-1 flex items-center justify-between text-[10px] font-mono text-zinc-600">
+        <span>0:00</span>
+        <span>Source timeline</span>
+        <span>{formatTime(duration)}</span>
+      </div>
+      <div
+        ref={trackRef}
+        onMouseDown={(e) => {
+          if (disabled) return;
+          setDrag("seek");
+          onSeek(toSec(e.clientX));
+        }}
+        className="relative h-10 cursor-pointer select-none rounded bg-zinc-900"
+      >
+        {/* Selected clip band */}
+        <div
+          className="absolute top-0 h-full rounded bg-indigo-500/25"
+          style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }}
+        />
+        {/* Start handle */}
+        <div
+          onMouseDown={(e) => {
+            if (disabled) return;
+            e.stopPropagation();
+            setDrag("start");
+          }}
+          className="absolute top-0 flex h-full w-3 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-l bg-indigo-500"
+          style={{ left: `${startPct}%` }}
+        >
+          <span className="h-4 w-0.5 rounded-full bg-white/80" />
+        </div>
+        {/* End handle */}
+        <div
+          onMouseDown={(e) => {
+            if (disabled) return;
+            e.stopPropagation();
+            setDrag("end");
+          }}
+          className="absolute top-0 flex h-full w-3 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-r bg-indigo-500"
+          style={{ left: `${endPct}%` }}
+        >
+          <span className="h-4 w-0.5 rounded-full bg-white/80" />
+        </div>
+        {/* Playhead */}
+        <div
+          className="pointer-events-none absolute top-0 h-full w-[2px] -translate-x-1/2 bg-white"
+          style={{ left: `${currentPct}%` }}
+        >
+          <span className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-white shadow" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NudgeRow({
+  label,
+  seconds,
+  onCommit,
+  disabled,
+}: {
+  label: string;
+  seconds: number;
+  onCommit: (next: number) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 rounded border border-zinc-900 bg-black p-2">
+      <div>
+        <div className="text-[10px] uppercase tracking-wide text-zinc-500">
+          {label}
+        </div>
+        <div className="font-mono text-sm text-zinc-200">
+          {formatTimeExact(seconds)}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {[-5, -1, 1, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={() => onCommit(seconds + n)}
+            disabled={disabled}
+            className="rounded border border-zinc-800 px-2 py-1 font-mono text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-50"
+          >
+            {n > 0 ? "+" : ""}
+            {n}s
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+// YouTube iframe wrapper
+// ─────────────────────────────────────────────────────────────────
+
+declare global {
+  interface Window {
+    YT?: {
+      Player: new (
+        el: HTMLElement,
+        opts: Record<string, unknown>,
+      ) => YTPlayer;
+      PlayerState: { PLAYING: number; PAUSED: number; ENDED: number };
+    };
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+type YTPlayer = {
+  playVideo: () => void;
+  pauseVideo: () => void;
+  seekTo: (s: number, allowSeekAhead: boolean) => void;
+  getCurrentTime: () => number;
+  getDuration: () => number;
+  destroy: () => void;
+};
+
+function extractYouTubeId(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.hostname === "youtu.be") {
+      const id = u.pathname.replace(/^\/+/, "").split("/")[0];
+      return id || null;
+    }
+    if (u.hostname.endsWith("youtube.com")) {
+      const v = u.searchParams.get("v");
+      if (v) return v;
+      const parts = u.pathname.split("/").filter(Boolean);
+      const embedIdx = parts.indexOf("embed");
+      if (embedIdx !== -1 && parts[embedIdx + 1]) return parts[embedIdx + 1];
+      const shortsIdx = parts.indexOf("shorts");
+      if (shortsIdx !== -1 && parts[shortsIdx + 1]) return parts[shortsIdx + 1];
+    }
+  } catch {
+    /* fall through */
+  }
+  return null;
+}
+
+function YouTubePlayer({
+  sourceRef,
+  start,
+  end,
+  loopClip,
+  onReady,
+  onTime,
+  onDuration,
+  onPlayingChange,
+}: {
+  sourceRef: string;
+  start: number;
+  end: number;
+  loopClip: boolean;
+  onReady: (handle: {
+    seek: (s: number) => void;
+    play: () => void;
+    pause: () => void;
+  }) => void;
+  onTime: (s: number) => void;
+  onDuration: (s: number) => void;
+  onPlayingChange: (playing: boolean) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const playerRef = useRef<YTPlayer | null>(null);
+  const [ready, setReady] = useState(false);
+  const videoId = useMemo(() => extractYouTubeId(sourceRef), [sourceRef]);
+
+  useEffect(() => {
+    if (!videoId) return;
+    if (window.YT?.Player) {
+      setReady(true);
+      return;
+    }
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://www.youtube.com/iframe_api"]',
+    );
+    if (existing) {
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        prev?.();
+        setReady(true);
+      };
+      return;
+    }
+    const s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    document.body.appendChild(s);
+    window.onYouTubeIframeAPIReady = () => setReady(true);
+  }, [videoId]);
+
+  useEffect(() => {
+    if (!ready || !videoId || !containerRef.current) return;
+    const el = containerRef.current;
+    // Clear anything from a previous mount.
+    el.innerHTML = "";
+    const inner = document.createElement("div");
+    inner.style.width = "100%";
+    inner.style.height = "100%";
+    el.appendChild(inner);
+    const player = new window.YT!.Player(inner, {
+      width: "100%",
+      height: "100%",
+      videoId,
+      playerVars: {
+        controls: 0,
+        modestbranding: 1,
+        rel: 0,
+        playsinline: 1,
+        start: Math.floor(start),
+        disablekb: 1,
+      },
+      events: {
+        onReady: () => {
+          playerRef.current = player;
+          onDuration(player.getDuration());
+          onReady({
+            seek: (s: number) => player.seekTo(s, true),
+            play: () => player.playVideo(),
+            pause: () => player.pauseVideo(),
+          });
+        },
+        onStateChange: (e: { data: number }) => {
+          const st = window.YT!.PlayerState;
+          if (e.data === st.PLAYING) onPlayingChange(true);
+          if (e.data === st.PAUSED || e.data === st.ENDED) onPlayingChange(false);
+        },
+      },
+    });
+    return () => {
+      try {
+        player.destroy();
+      } catch {
+        /* ignore */
+      }
+      playerRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, videoId]);
+
+  // Poll currentTime while the player exists (YT API has no time
+  // event; 100ms is enough for a smooth playhead).
+  useEffect(() => {
+    const id = setInterval(() => {
+      const p = playerRef.current;
+      if (!p) return;
+      try {
+        const t = p.getCurrentTime();
+        if (Number.isFinite(t)) onTime(t);
+      } catch {
+        /* ignore */
+      }
+    }, 100);
+    return () => clearInterval(id);
+  }, [onTime]);
+
+  if (!videoId) {
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-zinc-500">
+        Couldn&rsquo;t parse a YouTube ID from this URL.
+      </div>
+    );
+  }
+  return <div ref={containerRef} className="absolute inset-0 bg-black" />;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Native <video> wrapper (upload projects)
+// ─────────────────────────────────────────────────────────────────
+
+function NativeVideoPlayer({
+  src,
+  start,
+  end,
+  loopClip,
+  onReady,
+  onTime,
+  onDuration,
+  onPlayingChange,
+}: {
+  src: string;
+  start: number;
+  end: number;
+  loopClip: boolean;
+  onReady: (handle: {
+    seek: (s: number) => void;
+    play: () => void;
+    pause: () => void;
+  }) => void;
+  onTime: (s: number) => void;
+  onDuration: (s: number) => void;
+  onPlayingChange: (playing: boolean) => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = start;
+    onReady({
+      seek: (s: number) => {
+        v.currentTime = s;
+      },
+      play: () => v.play(),
+      pause: () => v.pause(),
+    });
+    const onLoaded = () => onDuration(v.duration || 0);
+    const onT = () => onTime(v.currentTime);
+    const onP = () => onPlayingChange(true);
+    const onPa = () => onPlayingChange(false);
+    v.addEventListener("loadedmetadata", onLoaded);
+    v.addEventListener("timeupdate", onT);
+    v.addEventListener("play", onP);
+    v.addEventListener("pause", onPa);
+    v.addEventListener("ended", onPa);
+    return () => {
+      v.removeEventListener("loadedmetadata", onLoaded);
+      v.removeEventListener("timeupdate", onT);
+      v.removeEventListener("play", onP);
+      v.removeEventListener("pause", onPa);
+      v.removeEventListener("ended", onPa);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [src]);
+
+  if (!src) {
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-zinc-500">
+        No source URL.
+      </div>
+    );
+  }
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      preload="metadata"
+      playsInline
+      className="absolute inset-0 h-full w-full bg-black object-contain"
+    />
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────
+
+function aspectToRatio(aspect: string): number {
+  switch (aspect) {
+    case "9:16":
+      return 9 / 16;
+    case "16:9":
+      return 16 / 9;
+    case "1:1":
+      return 1;
+    case "4:5":
+      return 4 / 5;
+    default:
+      return 9 / 16;
+  }
+}
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+function formatTimeExact(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  const frac = Math.round((seconds - Math.floor(seconds)) * 10);
+  return `${m}:${s.toString().padStart(2, "0")}${frac > 0 ? `.${frac}` : ""}`;
+}
+
+function formatDurationLong(seconds: number): string {
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds - m * 60);
+  return s === 0 ? `${m}m` : `${m}m ${s}s`;
+}

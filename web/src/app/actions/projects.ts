@@ -459,6 +459,48 @@ export async function getClipDownloadUrl(clipId: string): Promise<string | null>
 }
 
 /**
+ * Sign the source video for scrubbing in the candidate editor.
+ * Only for upload projects — YouTube URLs use the iframe embed
+ * directly, no signing needed. Returns null if not applicable.
+ */
+export async function getSourcePreviewUrl(
+  projectId: string,
+): Promise<{ ok: boolean; url?: string; kind?: string; source_ref?: string; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const { data: project } = await supabase
+    .from("projects")
+    .select("source_kind, source_ref, user_id")
+    .eq("id", projectId)
+    .single();
+  if (!project) return { ok: false, error: "Project not found." };
+  if (project.user_id !== user.id) return { ok: false, error: "Not yours." };
+
+  if (project.source_kind === "youtube_url") {
+    return {
+      ok: true,
+      kind: "youtube_url",
+      source_ref: project.source_ref,
+    };
+  }
+
+  const { data: signed } = await supabase.storage
+    .from("uploads")
+    .createSignedUrl(project.source_ref, 60 * 60);
+  if (!signed?.signedUrl) return { ok: false, error: "Could not sign URL." };
+  return {
+    ok: true,
+    kind: "upload",
+    source_ref: project.source_ref,
+    url: signed.signedUrl,
+  };
+}
+
+/**
  * Public-share fetch: returns just enough data to render a preview
  * page anyone with the clip UUID can hit. Only served for
  * render_status='done' — nobody wants a broken clip to have a

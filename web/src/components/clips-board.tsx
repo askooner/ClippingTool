@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 
 import {
+  getSourcePreviewUrl,
   regenerateClipCaption,
   retryRenderClip,
   startRender,
@@ -11,6 +12,7 @@ import {
   updateClipCaption,
   updateClipStyle,
 } from "@/app/actions/projects";
+import { ClipPreview } from "@/components/clip-preview";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
 import { StylePreview } from "@/components/style-preview";
 import { TrimWidget } from "@/components/trim-widget";
@@ -70,6 +72,31 @@ export function ClipsBoard({
       initialClips[0]?.id ??
       "",
   );
+
+  // Fetch the source preview once per project so the candidate
+  // editor can scrub against real video (YouTube iframe or signed
+  // upload URL). Cheap: one server round-trip per page load.
+  const [preview, setPreview] = useState<{
+    kind: "youtube_url" | "upload";
+    source_ref: string;
+    url: string | null;
+  } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    getSourcePreviewUrl(projectId).then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.kind && res.source_ref) {
+        setPreview({
+          kind: res.kind as "youtube_url" | "upload",
+          source_ref: res.source_ref,
+          url: res.url ?? null,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   // Keyboard nav: j/k or ↑/↓ move between clips in the rail. Skip
   // when the user is typing in an input/textarea so we don't hijack
@@ -256,6 +283,7 @@ export function ClipsBoard({
         <MainPane
           clip={focused}
           videoUrl={signedUrls[focused.id]}
+          preview={preview}
           style={style}
           onStyleChange={setStyle}
           onClipStyleChange={(next) => saveClipStyle(focused.id, next)}
@@ -526,6 +554,7 @@ function StatusDot({ status }: { status: string }) {
 function MainPane({
   clip,
   videoUrl,
+  preview,
   style,
   onStyleChange,
   onClipStyleChange,
@@ -537,6 +566,11 @@ function MainPane({
 }: {
   clip: BoardClip;
   videoUrl: string | undefined;
+  preview: {
+    kind: "youtube_url" | "upload";
+    source_ref: string;
+    url: string | null;
+  } | null;
   style: RenderStyle;
   onStyleChange: (next: RenderStyle) => void;
   onClipStyleChange: (next: RenderStyle) => void;
@@ -658,17 +692,35 @@ function MainPane({
     );
   }
 
-  // Candidate layout: unchanged — style strip + caption stacked.
+  // Candidate layout: live preview editor on top, style + caption
+  // beneath. Preview scrubs the actual source (YouTube iframe or
+  // signed upload URL) so you see what you're picking before you
+  // burn compute on a render.
   return (
     <div className="flex flex-col gap-4">
       {header}
-      <TrimWidget
-        clipId={clip.id}
-        startSeconds={clip.start_seconds}
-        endSeconds={clip.end_seconds}
-        onChange={onRangeChange}
-        disabled={disabled}
-      />
+      {preview ? (
+        <ClipPreview
+          clipId={clip.id}
+          sourceKind={preview.kind}
+          sourceRef={preview.source_ref}
+          uploadUrl={preview.url}
+          startSeconds={clip.start_seconds}
+          endSeconds={clip.end_seconds}
+          pullQuote={clip.pull_quote}
+          style={effectiveStyle}
+          onRangeChange={onRangeChange}
+          disabled={disabled}
+        />
+      ) : (
+        <TrimWidget
+          clipId={clip.id}
+          startSeconds={clip.start_seconds}
+          endSeconds={clip.end_seconds}
+          onChange={onRangeChange}
+          disabled={disabled}
+        />
+      )}
       <StyleStrip
         style={effectiveStyle}
         onStyleChange={onStyleEdit}
