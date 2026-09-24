@@ -598,7 +598,10 @@ def _yt_dlp_base_args() -> list[str]:
 
 
 def _yt_dlp_run(args: list[str], url: str, timeout: int = 600) -> None:
-    """Run yt-dlp with proxy attached (if set) and stderr captured."""
+    """Run yt-dlp with proxy attached (if set) and stderr captured.
+    Raises RuntimeError whose message CONTAINS the actual yt-dlp stderr
+    so the failure reason bubbles up to the UI instead of a wall of
+    argv."""
     proxy = os.environ.get("YT_DLP_PROXY", "").strip()
     full = list(args)
     if proxy:
@@ -608,16 +611,26 @@ def _yt_dlp_run(args: list[str], url: str, timeout: int = 600) -> None:
     if result.returncode != 0:
         tail = "\n".join(result.stderr.strip().splitlines()[-20:])
         print(f"[dl] yt-dlp stderr tail:\n{tail}", flush=True)
-        raise subprocess.CalledProcessError(
-            result.returncode, full, result.stdout, result.stderr
-        )
+        # Pick the last non-empty stderr line as the human-readable reason
+        # so the error_message column shows the real problem.
+        reason_lines = [
+            ln for ln in result.stderr.strip().splitlines() if ln.strip()
+        ]
+        reason = reason_lines[-1] if reason_lines else "yt-dlp exited non-zero"
+        raise RuntimeError(f"yt-dlp failed: {reason}")
 
 
 def _yt_dlp_audio_only(url: str, out: Path) -> None:
-    """Analyze-time pull: audio-only m4a. ~30-60MB for a 1-hour video vs
-    ~300MB for the full 720p pull — pays for itself in one project."""
+    """Analyze-time pull: audio-only. Prefer m4a but accept any audio
+    container yt-dlp finds — some YouTube videos only expose webm/opus
+    audio, and a hard 'm4a only' filter fails on those. Whatever we
+    get, ffmpeg re-encodes to 16k mono wav for whisper anyway, so the
+    container doesn't matter downstream."""
     args = _yt_dlp_base_args() + [
-        "-f", "bestaudio[ext=m4a]/bestaudio",
+        # m4a first (smallest for a long podcast), then anything with an
+        # audio-only stream, then any format as a last resort so we
+        # never die from format-selection alone.
+        "-f", "bestaudio[ext=m4a]/bestaudio/best",
         "-o", str(out),
     ]
     print(f"[dl] yt-dlp AUDIO-ONLY → {out.name}", flush=True)
