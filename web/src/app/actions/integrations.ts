@@ -28,24 +28,10 @@ export async function saveTypefullyKey(
   const clean = apiKey.trim();
   if (!clean) return { ok: false, error: "Key can't be empty." };
 
-  // Cheap probe: hit Typefully /profiles/me/ or a well-formed
-  // draft endpoint to confirm the key is real before we save it.
-  try {
-    const probe = await fetch("https://api.typefully.com/v1/notifications/", {
-      method: "GET",
-      headers: { "X-API-KEY": clean },
-    });
-    if (probe.status === 401 || probe.status === 403) {
-      return { ok: false, error: "Typefully rejected that key." };
-    }
-    // Any other 4xx/5xx we tolerate — could be a Typefully outage.
-  } catch (e) {
-    return {
-      ok: false,
-      error:
-        e instanceof Error ? `Network: ${e.message}` : "Couldn't reach Typefully.",
-    };
-  }
+  // No probe here — Typefully's endpoints vary by plan tier and
+  // some return 401/403 for valid keys that don't have access to
+  // that specific endpoint. Trust the user to paste it correctly;
+  // the actual push will surface real errors from the API.
 
   const admin = createAdminClient();
   const config: TypefullyConfig = {
@@ -190,6 +176,14 @@ export async function pushClipToTypefully(
 
   if (!res.ok) {
     const txt = await res.text();
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        error:
+          "Typefully rejected the request (auth). Double-check your API key in /account. " +
+          `Server said: ${txt.slice(0, 200)}`,
+      };
+    }
     return {
       ok: false,
       error: `Typefully ${res.status}: ${txt.slice(0, 400)}`,
