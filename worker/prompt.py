@@ -49,11 +49,13 @@ A clip-worthy passage hits MOST of:
 
 Reject sponsor reads, host-only banter, repeated material, and passages whose point requires context outside the clip.
 
-## CLIP BOUNDARIES
+## CLIP BOUNDARIES (be strict here)
 
-- `start_seconds`: the clean opening — host's question if one exists, otherwise the guest's first self-defining sentence.
-- `end_seconds`: where the speaker lands the takeaway. Stop before the next topic begins.
-- Round to the second.
+- `start_seconds`: the *exact* transcript timestamp of the line that opens the clip. Look at the `[M:SS - M:SS]` prefix on the transcript line where the clip's first meaningful sentence begins, and use the LEFT number. If a host asks a setup question that belongs in the clip, use that line's start. Otherwise use the guest's first self-defining sentence.
+- `end_seconds`: the *exact* transcript timestamp where the takeaway lands. Use the RIGHT number of the transcript line containing the last meaningful sentence. Don't include the next topic's first line.
+- Round to the second. Prefer a tighter clip over a looser one — 45s that lands is better than 90s with 20s of padding.
+- Never emit start/end that fall inside sponsor reads, ad copy, or intros / outros. If the clip-worthy passage is bounded by ads, snap start/end tight to the non-ad content.
+- The passage you name in `pull_quote` MUST appear inside [start_seconds, end_seconds]. If you can't verify that from the transcript, don't emit the clip.
 
 ## CONTENT FIDELITY (critical)
 

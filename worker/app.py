@@ -1024,6 +1024,39 @@ def _slice_raw_transcript(
     return " ".join(picked).strip()
 
 
+def _snap_range_to_segments(
+    segments: list[dict], start_s: float, end_s: float,
+    max_snap: float = 3.5,
+) -> tuple[float, float]:
+    """Snap [start_s, end_s] OUTWARD to the nearest whisper segment
+    boundaries within max_snap seconds. Kills the "off by seconds"
+    problem: Claude picks a rounded second from a coarse segment
+    boundary, but real speech starts at a specific instant.
+    Snapping out (earlier start, later end) lands us on natural
+    pause boundaries so clips don't start mid-word."""
+    new_start = start_s
+    best_dist = float("inf")
+    for s in segments:
+        # Earlier segment.start within max_snap of Claude's start
+        if s["start"] <= start_s and start_s - s["start"] <= max_snap:
+            dist = start_s - s["start"]
+            if dist < best_dist:
+                new_start = s["start"]
+                best_dist = dist
+    new_end = end_s
+    best_dist = float("inf")
+    for s in segments:
+        # Later segment.end within max_snap of Claude's end
+        if s["end"] >= end_s and s["end"] - end_s <= max_snap:
+            dist = s["end"] - end_s
+            if dist < best_dist:
+                new_end = s["end"]
+                best_dist = dist
+    if new_end <= new_start:
+        return start_s, end_s  # fall back on Claude's original
+    return round(new_start, 2), round(new_end, 2)
+
+
 def _slice_transcript_segments(
     segments: list[dict], start_s: float, end_s: float
 ) -> list[dict]:
@@ -1163,32 +1196,66 @@ def _insert_clips(
     segments: list[dict],
 ) -> None:
     rows = []
-    for i, c in enumerate(clips, start=1):
-        start_s = float(c.get("start_seconds", 0))
-        end_s = float(c.get("end_seconds", 0))
-        raw = _slice_raw_transcript(segments, start_s, end_s)
-        segs = _slice_transcript_segments(segments, start_s, end_s)
+    idx = 0
+    for c in clips:
+        raw_start = float(c.get("start_seconds", 0))
+        raw_end = float(c.get("end_seconds", 0))
 
-        # Fidelity check: log when Claude's pull_quote doesn't appear in
-        # the actual whisper transcript for this range. Big signal that
-        # the caption may have been fabricated.
+        # ── Boundary snap ─────────────────────────────────────────
+        # Claude picks rounded seconds from coarse (5-15s) whisper
+        # segments; the "real" speech boundary can be a couple
+        # seconds off. Snap outward to the nearest segment boundary
+        # within 3.5s so clips don't start/end mid-word.
+        start_s, end_s = _snap_range_to_segments(segments, raw_start, raw_end)
+
+        # ── Range verification via pull_quote ─────────────────────
+        # If Claude's pull_quote can't be found in ANY window
+        # centered around its stated range, the clip is likely
+        # fabricated or mislabelled. Try widening ±10s to catch
+        # clips that are only slightly off. If it still doesn't
+        # appear anywhere, DROP the clip — better to ship 8 real
+        # clips than 10 that include 2 lies.
         pq = (c.get("pull_quote") or "").strip()
+        raw = _slice_raw_transcript(segments, start_s, end_s)
         if pq and raw:
             pq_key = _normalize_for_match(pq)[:80]
             raw_key = _normalize_for_match(raw)
             if pq_key and pq_key not in raw_key:
-                print(
-                    f"[fidelity] clip #{i} pull_quote NOT in raw transcript "
-                    f"({start_s:.1f}-{end_s:.1f}s). "
-                    f"Quote: {pq[:120]!r}",
-                    flush=True,
-                )
+                # Widen the search: does it appear within ±10s?
+                wider_start = max(0.0, start_s - 10)
+                wider_end = end_s + 10
+                wider = _slice_raw_transcript(segments, wider_start, wider_end)
+                wider_key = _normalize_for_match(wider)
+                if pq_key and pq_key in wider_key:
+                    # Found nearby — realign to the widened range
+                    # then re-snap.
+                    print(
+                        f"[fidelity] realigning clip · pull_quote found in "
+                        f"±10s window · {raw_start:.1f}-{raw_end:.1f} → "
+                        f"{wider_start:.1f}-{wider_end:.1f}",
+                        flush=True,
+                    )
+                    start_s, end_s = _snap_range_to_segments(
+                        segments, wider_start, wider_end
+                    )
+                    raw = _slice_raw_transcript(segments, start_s, end_s)
+                else:
+                    # Nowhere near — Claude hallucinated. Drop.
+                    print(
+                        f"[fidelity] DROPPING clip · pull_quote not found in "
+                        f"transcript (even ±10s). Quote: {pq[:120]!r}",
+                        flush=True,
+                    )
+                    continue
 
+        # Passed → allocate the row.
+        idx += 1
+        segs = _slice_transcript_segments(segments, start_s, end_s)
         rows.append({
             "project_id": project_id,
             "user_id": user_id,
-            "candidate_index": i,
-            "title": str(c.get("title", f"Clip {i}"))[:200],
+            "candidate_index": idx,
+            "title": str(c.get("title", f"Clip {idx}"))[:200],
             "start_seconds": start_s,
             "end_seconds": end_s,
             "speaker_label": (c.get("speaker") or None),
