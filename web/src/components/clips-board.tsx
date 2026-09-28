@@ -637,16 +637,30 @@ function MainPane({
   }, [styleOpen]);
 
   const header = (
-    <header className="flex flex-wrap items-start justify-between gap-3">
+    <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0 flex-1">
-        <h2 className="text-2xl font-semibold leading-tight text-white">
-          {clip.candidate_index}. {clip.title}
+        <h2 className="text-lg font-semibold leading-tight text-white">
+          <span className="text-zinc-500">{clip.candidate_index}.</span>{" "}
+          {clip.title}
         </h2>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-          <MetaChip label={`${formatTime(clip.start_seconds)} – ${formatTime(clip.end_seconds)}`} mono />
-          <MetaChip label={formatDuration(duration)} />
-          {clip.aspect_ratio ? <MetaChip label={clip.aspect_ratio} /> : null}
-          {clip.speaker_label ? <MetaChip label={clip.speaker_label} /> : null}
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-500">
+          <span className="font-mono">
+            {formatTime(clip.start_seconds)}–{formatTime(clip.end_seconds)}
+          </span>
+          <span aria-hidden>·</span>
+          <span>{formatDuration(duration)}</span>
+          {clip.aspect_ratio ? (
+            <>
+              <span aria-hidden>·</span>
+              <span>{clip.aspect_ratio}</span>
+            </>
+          ) : null}
+          {clip.speaker_label ? (
+            <>
+              <span aria-hidden>·</span>
+              <span>{clip.speaker_label}</span>
+            </>
+          ) : null}
         </div>
       </div>
       {rendered ? (
@@ -865,25 +879,25 @@ function StyleStrip({
   const summary = `${style.aspect_ratio} · ${cs.font} · ${cs.size_px}px · ${cs.position}`;
 
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950">
+    <section>
       <button
         type="button"
         onClick={() => onOpenChange(!open)}
-        className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left"
+        className="flex w-full items-center justify-between gap-4 py-2 text-left"
       >
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">
-            Render style
+          <div className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+            Style
           </div>
           <div className="mt-0.5 truncate text-sm text-zinc-200">{summary}</div>
         </div>
-        <span className="text-xs text-zinc-500">
+        <span className="text-xs text-zinc-500 hover:text-zinc-300">
           {open ? "Hide" : "Edit"}
         </span>
       </button>
       {open ? (
         <>
-          <div className="flex flex-wrap items-center gap-3 border-t border-zinc-800 px-4 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-3 pt-2 text-xs">
             <span className="text-zinc-500">Apply to</span>
             <div className="inline-flex rounded-md border border-zinc-800 bg-black p-0.5">
               <ScopeChip
@@ -901,16 +915,16 @@ function StyleStrip({
             </div>
             {scope === "clip" ? (
               <span className="text-zinc-500">
-                Locked for this clip · batch style won&rsquo;t overwrite.
+                Locked for this clip.
               </span>
             ) : null}
           </div>
-          <div className="border-t border-zinc-800 p-4">
+          <div className="pt-3">
             <StylePanel style={style} onChange={onStyleChange} disabled={disabled} />
           </div>
         </>
       ) : null}
-    </div>
+    </section>
   );
 }
 
@@ -1012,8 +1026,8 @@ function CaptionEditor({
   }
 
   return (
-    <div className="rounded-md border border-zinc-800 bg-zinc-950">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
+    <section className="rounded-md border border-zinc-800/70 bg-zinc-950/50">
+      <div className="flex items-center justify-between px-3 py-2">
         <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
           Caption
         </span>
@@ -1082,7 +1096,7 @@ function CaptionEditor({
           {copied ? "Copied ✓" : "Copy caption"}
         </button>
       </div>
-    </div>
+    </section>
   );
 }
 

@@ -165,9 +165,9 @@ export function ClipPreview({
   // but position captions using the same math the ffmpeg render
   // will use on the target aspect.
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-      <div className="relative flex justify-center overflow-hidden rounded-md bg-black">
-        <div className="relative w-full max-w-3xl">
+    <div className="flex flex-col gap-3">
+      <div className="relative overflow-hidden rounded-lg bg-black">
+        <div className="relative w-full">
           <div
             className="relative w-full"
             style={{ aspectRatio: "16 / 9" }}
@@ -246,7 +246,7 @@ export function ClipPreview({
         onChangeEnd={(e) => commitRange(start, e)}
       />
 
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="divide-y divide-zinc-900 rounded-md border border-zinc-900 bg-zinc-950/50 px-3">
         <NudgeRow
           label="Start"
           seconds={start}
@@ -655,10 +655,10 @@ function Timeline({
   const currentPct = duration > 0 ? (current / duration) * 100 : 0;
 
   return (
-    <div className="rounded-md border border-zinc-900 bg-black p-3">
-      <div className="mb-1 flex items-center justify-between text-[10px] font-mono text-zinc-600">
+    <div>
+      <div className="mb-1.5 flex items-center justify-between text-[10px] font-mono uppercase tracking-wide text-zinc-500">
         <span>0:00</span>
-        <span>Source timeline</span>
+        <span>Source</span>
         <span>{formatTime(duration)}</span>
       </div>
       <div
@@ -723,14 +723,14 @@ function NudgeRow({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 rounded border border-zinc-900 bg-black p-2">
-      <div>
-        <div className="text-[10px] uppercase tracking-wide text-zinc-500">
+    <div className="flex items-center justify-between gap-2 py-1">
+      <div className="flex items-baseline gap-2">
+        <span className="text-[10px] uppercase tracking-wide text-zinc-500">
           {label}
-        </div>
-        <div className="font-mono text-sm text-zinc-200">
+        </span>
+        <span className="font-mono text-sm text-zinc-200">
           {formatTimeExact(seconds)}
-        </div>
+        </span>
       </div>
       <div className="flex flex-wrap gap-1">
         {[-5, -1, 1, 5].map((n) => (
@@ -739,7 +739,7 @@ function NudgeRow({
             type="button"
             onClick={() => onCommit(seconds + n)}
             disabled={disabled}
-            className="rounded border border-zinc-800 px-2 py-1 font-mono text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-50"
+            className="rounded border border-zinc-800 px-2 py-0.5 font-mono text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-white disabled:opacity-50"
           >
             {n > 0 ? "+" : ""}
             {n}s
