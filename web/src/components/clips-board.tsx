@@ -268,7 +268,7 @@ export function ClipsBoard({
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[240px_1fr] lg:gap-10">
         {/* Desktop: full vertical rail sidebar. */}
         <div className="hidden lg:block">
           <ClipRail
@@ -348,9 +348,9 @@ function ClipRail({
   const anySelected = candidates.some((c) => c.selected);
 
   return (
-    <aside className="rounded-lg border border-zinc-800 bg-zinc-950 lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:overflow-y-auto">
-      <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2.5">
-        <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">
+    <aside className="lg:sticky lg:top-6 lg:h-[calc(100vh-3rem)] lg:overflow-y-auto">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-zinc-500">
           {clips.length} clip{clips.length === 1 ? "" : "s"}
         </span>
         {candidates.length > 0 ? (
@@ -358,17 +358,13 @@ function ClipRail({
             type="button"
             onClick={() => onBulkToggle(!allSelected)}
             disabled={disabled}
-            className="rounded border border-zinc-800 px-2 py-1 text-[10px] font-medium text-zinc-300 hover:border-zinc-600 disabled:opacity-50"
+            className="text-[11px] text-zinc-500 hover:text-zinc-200 disabled:opacity-50"
           >
-            {allSelected
-              ? "Clear all"
-              : anySelected
-                ? "Select all"
-                : "Select all"}
+            {allSelected ? "Clear all" : "Select all"}
           </button>
         ) : null}
       </div>
-      <ul className="divide-y divide-zinc-900">
+      <ul className="flex flex-col gap-0.5">
         {clips.map((c) => (
           <li key={c.id}>
             <RailRow
@@ -489,8 +485,10 @@ function RailRow({
 
   return (
     <div
-      className={`flex items-start gap-3 px-3 py-3 transition ${
-        focused ? "bg-indigo-500/10" : "hover:bg-zinc-900/60"
+      className={`group flex items-start gap-3 rounded-lg px-3 py-2.5 transition ${
+        focused
+          ? "bg-zinc-900 ring-1 ring-inset ring-indigo-500/40"
+          : "hover:bg-zinc-900/60"
       }`}
     >
       <input
@@ -499,25 +497,22 @@ function RailRow({
         onChange={(e) => onToggle(e.target.checked)}
         disabled={disabled || status === "done"}
         title={status === "done" ? "Already rendered" : "Include in render"}
-        className="mt-1 h-4 w-4 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+        className="mt-1 h-3.5 w-3.5 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-30"
       />
-      <button
-        type="button"
-        onClick={onFocus}
-        className="flex-1 text-left"
-      >
-        <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-500">
+      <button type="button" onClick={onFocus} className="flex-1 text-left">
+        <div
+          className={`line-clamp-2 text-[13px] leading-snug ${
+            focused ? "font-semibold text-white" : "text-zinc-300"
+          }`}
+        >
+          <span className="text-zinc-600">{clip.candidate_index}.</span>{" "}
+          {clip.title}
+        </div>
+        <div className="mt-1 flex items-center gap-1.5 text-[10px] font-mono text-zinc-600">
           <span>{formatTime(clip.start_seconds)}</span>
           <span>·</span>
           <span>{formatDuration(duration)}</span>
           <StatusDot status={status} />
-        </div>
-        <div
-          className={`mt-0.5 line-clamp-2 text-sm ${
-            focused ? "font-semibold text-white" : "text-zinc-300"
-          }`}
-        >
-          {clip.candidate_index}. {clip.title}
         </div>
       </button>
     </div>
@@ -746,10 +741,10 @@ function MainPane({
   // style / caption / fidelity on the RIGHT column. On mobile, they
   // stack (video on top, everything else below).
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-8">
       {header}
-      <div className="grid gap-6 lg:grid-cols-[minmax(360px,520px)_1fr]">
-        <div className="lg:sticky lg:top-4 lg:self-start">
+      <div className="grid gap-8 lg:grid-cols-[minmax(360px,540px)_1fr] lg:gap-12">
+        <div className="lg:sticky lg:top-6 lg:self-start">
           {preview ? (
             <ClipPreview
               clipId={clip.id}
@@ -774,7 +769,7 @@ function MainPane({
             />
           )}
         </div>
-        <div className="flex min-h-0 flex-col gap-4">
+        <div className="flex min-h-0 flex-col gap-8">
           <StyleStrip
             style={effectiveStyle}
             onStyleChange={onStyleEdit}
