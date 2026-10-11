@@ -1026,14 +1026,13 @@ def _slice_raw_transcript(
 
 def _snap_range_to_segments(
     segments: list[dict], start_s: float, end_s: float,
-    max_snap: float = 3.5,
+    max_snap: float = 7.0,
 ) -> tuple[float, float]:
     """Snap [start_s, end_s] OUTWARD to the nearest whisper segment
     boundaries within max_snap seconds. Kills the "off by seconds"
-    problem: Claude picks a rounded second from a coarse segment
-    boundary, but real speech starts at a specific instant.
-    Snapping out (earlier start, later end) lands us on natural
-    pause boundaries so clips don't start mid-word."""
+    problem and the "clip cuts off mid-sentence" problem. Widened
+    from 3.5s to 7.0s — Claude's end_seconds often lands further
+    than that from a natural pause."""
     new_start = start_s
     best_dist = float("inf")
     for s in segments:
@@ -1248,6 +1247,26 @@ def _insert_clips(
                     )
                     continue
 
+        # Passed pull_quote verification → now verify EVERY double-
+        # quoted substring in caption_x. Catches captions where
+        # Claude got a legit pull_quote but fabricated the
+        # surrounding narrative. We check against the ±10s window
+        # (lenient) so Claude paraphrasing boundaries aren't
+        # punished — only inventions get dropped.
+        caption = (c.get("caption_x") or "").strip()
+        if caption:
+            wider = _slice_raw_transcript(
+                segments, max(0.0, start_s - 10), end_s + 10
+            )
+            ok, missing = _verify_caption_against_transcript(caption, wider)
+            if not ok:
+                print(
+                    f"[fidelity] DROPPING clip · caption has {len(missing)} "
+                    f"fabricated quote(s). First: {missing[0][:120]!r}",
+                    flush=True,
+                )
+                continue
+
         # Passed → allocate the row.
         idx += 1
         segs = _slice_transcript_segments(segments, start_s, end_s)
@@ -1279,6 +1298,41 @@ def _normalize_for_match(s: str) -> str:
     s = re.sub(r"[^\w\s]", " ", s)
     s = re.sub(r"\s+", " ", s)
     return s.strip()
+
+
+def _extract_caption_quotes(text: str) -> list[str]:
+    """Pull every double-quoted span out of a caption. Handles both
+    straight (") and curly ("" "") quotes. Filters to spans long
+    enough to be meaningful (>= 15 chars) so we don't false-positive
+    on "the" or single-word quotes."""
+    import re
+    out: list[str] = []
+    for m in re.finditer(r'"([^"]{15,})"', text):
+        out.append(m.group(1))
+    # Curly quotes U+201C / U+201D
+    for m in re.finditer(r"“([^”]{15,})”", text):
+        out.append(m.group(1))
+    return out
+
+
+def _verify_caption_against_transcript(
+    caption: str, wider_transcript: str,
+) -> tuple[bool, list[str]]:
+    """Every double-quoted phrase in caption_x MUST appear (normalized
+    substring) in the clip's transcript (we check against the ±10s
+    widened window to be lenient). Returns (all_ok, missing_list)."""
+    quotes = _extract_caption_quotes(caption or "")
+    if not quotes:
+        return True, []
+    hay = _normalize_for_match(wider_transcript)
+    missing: list[str] = []
+    for q in quotes:
+        # First 60 chars of the normalized quote. Enough to catch
+        # fabrications, lenient enough on transcription artefacts.
+        key = _normalize_for_match(q)[:60]
+        if key and key not in hay:
+            missing.append(q)
+    return len(missing) == 0, missing
 
 
 # ─────────────────────────────────────────────────────────────────────
