@@ -1028,31 +1028,65 @@ def _snap_range_to_segments(
     segments: list[dict], start_s: float, end_s: float,
     max_snap: float = 7.0,
 ) -> tuple[float, float]:
-    """Snap [start_s, end_s] OUTWARD to the nearest whisper segment
-    boundaries within max_snap seconds. Kills the "off by seconds"
-    problem and the "clip cuts off mid-sentence" problem. Widened
-    from 3.5s to 7.0s — Claude's end_seconds often lands further
-    than that from a natural pause."""
+    """Snap [start_s, end_s] OUTWARD to natural pause boundaries.
+
+    Start: snap backward to the start of the earliest segment within
+    max_snap. This preserves the opening of the current speaker.
+
+    End: snap forward to a segment.end BUT prefer one that's
+    followed by a real silence gap (>=0.6s) — meaning the current
+    speaker finished their thought and someone else is about to
+    reply or there's a pause. Avoids running into the next speaker's
+    partial response that we don't want to include."""
     new_start = start_s
     best_dist = float("inf")
     for s in segments:
-        # Earlier segment.start within max_snap of Claude's start
         if s["start"] <= start_s and start_s - s["start"] <= max_snap:
             dist = start_s - s["start"]
             if dist < best_dist:
                 new_start = s["start"]
                 best_dist = dist
-    new_end = end_s
-    best_dist = float("inf")
-    for s in segments:
-        # Later segment.end within max_snap of Claude's end
-        if s["end"] >= end_s and s["end"] - end_s <= max_snap:
-            dist = s["end"] - end_s
-            if dist < best_dist:
-                new_end = s["end"]
-                best_dist = dist
+
+    # Sort by start so we can detect gaps between consecutive
+    # segments.
+    sorted_segs = sorted(segments, key=lambda s: s["start"])
+
+    # Collect candidate segment ends that fall within the snap window
+    # on the FORWARD side of Claude's end_s.
+    gap_candidates: list[tuple[float, float]] = []  # (distance, end)
+    any_candidates: list[tuple[float, float]] = []
+    for i, s in enumerate(sorted_segs):
+        if s["end"] < end_s:
+            continue
+        if s["end"] - end_s > max_snap:
+            continue
+        dist = s["end"] - end_s
+        any_candidates.append((dist, s["end"]))
+        # Is there a real pause after this segment? Last segment is
+        # also "natural" — nothing comes after.
+        natural = False
+        if i + 1 >= len(sorted_segs):
+            natural = True
+        else:
+            next_start = sorted_segs[i + 1]["start"]
+            if next_start - s["end"] >= 0.6:
+                natural = True
+        if natural:
+            gap_candidates.append((dist, s["end"]))
+
+    # Prefer a pause-boundary end; fall back to any boundary; final
+    # fallback is Claude's number.
+    if gap_candidates:
+        gap_candidates.sort()
+        new_end = gap_candidates[0][1]
+    elif any_candidates:
+        any_candidates.sort()
+        new_end = any_candidates[0][1]
+    else:
+        new_end = end_s
+
     if new_end <= new_start:
-        return start_s, end_s  # fall back on Claude's original
+        return start_s, end_s
     return round(new_start, 2), round(new_end, 2)
 
 
