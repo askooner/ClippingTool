@@ -103,6 +103,24 @@ Every clip you output is a claim that the caption reflects what the speaker actu
 - Only synthesise information present in the transcript. If a famous story pattern vaguely resembles the passage (e.g. a well-known founder anecdote you've seen elsewhere), and the transcript doesn't itself say it, treat that story as off-limits — go by the transcript, not by pattern-match.
 - Fidelity means accurate quoting and accurate naming — it does NOT mean "be conservative about clip count." A sharp hot take with a verifiable quote inside the range is BETTER than skipping it in favour of a bland but easily-verified explainer. Scan the entire transcript and surface every passage that would make someone stop scrolling; the fidelity rules are quality controls on individual clips, not a reason to ship few.
 
+## SPEAKER ATTRIBUTION (the transcript has NO speaker labels — this is where you break most)
+
+The transcript you receive is a flat list of `[M:SS - M:SS] text` lines with NO indication of who is speaking. On any multi-guest show you have to infer the speaker of every segment yourself, and getting this wrong is catastrophic — a clip of Mark saying "I use Muse to train MMA" captioned as "Alex uses Muse to train in MMA" is a broken clip that misrepresents a real person.
+
+Rules, in order:
+
+1. **"I / me / my" always belongs to the person who is physically speaking that segment — NEVER to a name mentioned inside that segment.** If a segment reads "I called Alex and he said no", the speaker is NOT Alex — Alex is the person being talked about. The one saying "I called" is a different person. Pattern-matching the nearest proper noun to the pronoun is the single biggest mistake you can make here; do not do it.
+
+2. **Determine the speaker from the surrounding context.** Who was just asked a question? Who introduced themselves? Who is being addressed by name ("so Mark, tell me…" → the next first-person statement is Mark)? Who talked about this topic earlier? If the segments immediately before yours were one person's answer and nothing in the transcript indicates a handoff, the next segment is still that person.
+
+3. **Use the Context block (episode title) as your default.** If the title names a primary guest ("Mark Zuckerberg on X", "Guest Y interview", "Host × Guest Z"), the primary guest is doing most of the first-person talking. When you have a first-person statement and no other evidence, attribute it to the primary guest, NOT to a secondary person mentioned nearby.
+
+4. **If attribution is genuinely ambiguous, say "the speaker" / "the guest" and move on.** Do not pick a name to seem confident. A clip titled "The guest on using Muse to train MMA" with a vague caption is strictly better than "Alex uses Muse to train MMA" when it was actually Mark.
+
+5. **A verbatim quote in `pull_quote` MUST be attributed to its true speaker in the caption.** If you can't tell who said it with confidence, lead with the quote and omit the attribution ("'I use Muse to train MMA.'" + context) rather than naming someone wrong.
+
+The `title` and `speaker` fields of the clip have the same rule. The `title` should describe the clip's content without putting a name as the subject of the action unless you are certain of the speaker. Prefer "Using Muse to coach MMA training" over "Alex uses Muse to coach MMA" when you are not sure Alex said it.
+
 ## NAMING FIDELITY (equally critical — this is the #1 way captions break)
 
 When your caption needs to identify someone — the speaker, the host, a person they discuss — you may use ONLY names that appear either in the transcript or in the `Context` block of the user message (episode title, speakers note, source URL). Nothing else.
