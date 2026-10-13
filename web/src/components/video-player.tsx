@@ -52,11 +52,49 @@ export function VideoPlayer({ src }: { src: string }) {
     };
   }, [src]);
 
+  // Track pending play() so pause() awaits it. Prevents Chrome's
+  // "The play() request was interrupted by a call to pause()" error
+  // when the user mashes space / click-click.
+  const pendingPlayRef = useRef<Promise<void> | null>(null);
   function toggle() {
     const v = videoRef.current;
     if (!v) return;
-    if (v.paused) v.play();
-    else v.pause();
+    if (v.paused) {
+      try {
+        const p = v.play();
+        if (p && typeof p.then === "function") {
+          pendingPlayRef.current = p
+            .catch((err: unknown) => {
+              const name = (err as { name?: string } | null)?.name;
+              if (name && name !== "AbortError" && name !== "NotAllowedError") {
+                console.warn("video play failed:", err);
+              }
+            })
+            .finally(() => {
+              pendingPlayRef.current = null;
+            });
+        }
+      } catch {
+        /* ignore */
+      }
+    } else {
+      const pending = pendingPlayRef.current;
+      if (pending) {
+        pending.then(() => {
+          try {
+            v.pause();
+          } catch {
+            /* ignore */
+          }
+        });
+      } else {
+        try {
+          v.pause();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
   }
 
   function seek(pctFromLeft: number) {

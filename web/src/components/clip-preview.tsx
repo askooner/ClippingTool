@@ -951,29 +951,113 @@ function NativeVideoPlayer({
   onPlayingChange: (playing: boolean) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  // Track the pending play() promise so pause() can await it. Without
+  // this, Chrome throws "The play() request was interrupted by a call
+  // to pause()" every time the user hits play then pause quickly, or
+  // when the loop effect pauses right after a play.
+  const pendingPlayRef = useRef<Promise<void> | null>(null);
+  // Queue a play() that was requested before metadata loaded.
+  const wantPlayRef = useRef(false);
 
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
-    v.currentTime = start;
+    pendingPlayRef.current = null;
+    wantPlayRef.current = false;
+    try {
+      v.currentTime = start;
+    } catch {
+      /* currentTime set before metadata — browser will apply on load */
+    }
+
+    const safePlay = () => {
+      // readyState < 2 (HAVE_CURRENT_DATA) means we don't have a frame
+      // yet; calling play() rejects. Queue it for when data arrives.
+      if (v.readyState < 2) {
+        wantPlayRef.current = true;
+        return;
+      }
+      try {
+        const p = v.play();
+        if (p && typeof p.then === "function") {
+          pendingPlayRef.current = p
+            .catch((err: unknown) => {
+              // AbortError is normal when paused mid-promise. Swallow
+              // it so it doesn't poison the console; log anything else.
+              const name = (err as { name?: string } | null)?.name;
+              if (name && name !== "AbortError" && name !== "NotAllowedError") {
+                console.warn("video play failed:", err);
+              }
+            })
+            .finally(() => {
+              pendingPlayRef.current = null;
+            });
+        }
+      } catch {
+        /* ignore sync errors */
+      }
+    };
+
+    const safePause = () => {
+      wantPlayRef.current = false;
+      const p = pendingPlayRef.current;
+      if (p) {
+        // Pause only after the play promise settles — this is the
+        // only reliable way to avoid the AbortError race.
+        p.then(() => {
+          try {
+            v.pause();
+          } catch {
+            /* ignore */
+          }
+        });
+      } else {
+        try {
+          v.pause();
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+
     onReady({
       seek: (s: number) => {
-        v.currentTime = s;
+        try {
+          v.currentTime = s;
+        } catch {
+          /* ignore */
+        }
       },
-      play: () => v.play(),
-      pause: () => v.pause(),
+      play: safePlay,
+      pause: safePause,
     });
-    const onLoaded = () => onDuration(v.duration || 0);
+
+    const onLoaded = () => {
+      onDuration(v.duration || 0);
+      // Deferred play: user clicked Play before the video had a frame.
+      if (wantPlayRef.current) {
+        wantPlayRef.current = false;
+        safePlay();
+      }
+    };
+    const onCanPlay = () => {
+      if (wantPlayRef.current) {
+        wantPlayRef.current = false;
+        safePlay();
+      }
+    };
     const onT = () => onTime(v.currentTime);
     const onP = () => onPlayingChange(true);
     const onPa = () => onPlayingChange(false);
     v.addEventListener("loadedmetadata", onLoaded);
+    v.addEventListener("canplay", onCanPlay);
     v.addEventListener("timeupdate", onT);
     v.addEventListener("play", onP);
     v.addEventListener("pause", onPa);
     v.addEventListener("ended", onPa);
     return () => {
       v.removeEventListener("loadedmetadata", onLoaded);
+      v.removeEventListener("canplay", onCanPlay);
       v.removeEventListener("timeupdate", onT);
       v.removeEventListener("play", onP);
       v.removeEventListener("pause", onPa);
