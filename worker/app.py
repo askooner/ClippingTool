@@ -1251,12 +1251,16 @@ def _insert_clips(
         pq = (c.get("pull_quote") or "").strip()
         raw = _slice_raw_transcript(segments, start_s, end_s)
         if pq and raw:
-            pq_key = _normalize_for_match(pq)[:80]
+            # Looser prefix (first 40 normalized chars) — Claude often
+            # transcribes quotes with small variations.
+            pq_key = _normalize_for_match(pq)[:40]
             raw_key = _normalize_for_match(raw)
             if pq_key and pq_key not in raw_key:
-                # Widen the search: does it appear within ±10s?
-                wider_start = max(0.0, start_s - 10)
-                wider_end = end_s + 10
+                # Widen the search: does it appear within ±30s? On
+                # long podcasts Claude's timestamps drift more than
+                # ±10s and we were dropping legit clips.
+                wider_start = max(0.0, start_s - 30)
+                wider_end = end_s + 30
                 wider = _slice_raw_transcript(segments, wider_start, wider_end)
                 wider_key = _normalize_for_match(wider)
                 if pq_key and pq_key in wider_key:
@@ -1264,7 +1268,7 @@ def _insert_clips(
                     # then re-snap.
                     print(
                         f"[fidelity] realigning clip · pull_quote found in "
-                        f"±10s window · {raw_start:.1f}-{raw_end:.1f} → "
+                        f"±30s window · {raw_start:.1f}-{raw_end:.1f} → "
                         f"{wider_start:.1f}-{wider_end:.1f}",
                         flush=True,
                     )
@@ -1273,33 +1277,34 @@ def _insert_clips(
                     )
                     raw = _slice_raw_transcript(segments, start_s, end_s)
                 else:
-                    # Nowhere near — Claude hallucinated. Drop.
+                    # Nowhere near — Claude hallucinated. Warn but
+                    # keep: user can read caption + pull_quote in
+                    # the UI and skip bad ones. Dropping candidates
+                    # on a 2.5hr podcast nukes 90%+ of real clips.
                     print(
-                        f"[fidelity] DROPPING clip · pull_quote not found in "
-                        f"transcript (even ±10s). Quote: {pq[:120]!r}",
+                        f"[fidelity] WARN · pull_quote not found in "
+                        f"±30s window. Keeping clip. Quote: {pq[:120]!r}",
                         flush=True,
                     )
-                    continue
 
-        # Passed pull_quote verification → now verify EVERY double-
-        # quoted substring in caption_x. Catches captions where
-        # Claude got a legit pull_quote but fabricated the
-        # surrounding narrative. We check against the ±10s window
-        # (lenient) so Claude paraphrasing boundaries aren't
-        # punished — only inventions get dropped.
+        # Caption-level quote verification: WARN only. Any clip whose
+        # caption_x contains paraphrased quotes is still a usable
+        # candidate — the user can edit the caption in the editor
+        # before posting. Dropping the clip over caption prose
+        # throws away a good range.
         caption = (c.get("caption_x") or "").strip()
         if caption:
             wider = _slice_raw_transcript(
-                segments, max(0.0, start_s - 10), end_s + 10
+                segments, max(0.0, start_s - 30), end_s + 30
             )
             ok, missing = _verify_caption_against_transcript(caption, wider)
             if not ok:
                 print(
-                    f"[fidelity] DROPPING clip · caption has {len(missing)} "
-                    f"fabricated quote(s). First: {missing[0][:120]!r}",
+                    f"[fidelity] WARN · caption has {len(missing)} "
+                    f"unverified quote(s). Keeping clip. "
+                    f"First: {missing[0][:120]!r}",
                     flush=True,
                 )
-                continue
 
         # Passed → allocate the row.
         idx += 1
@@ -1352,18 +1357,19 @@ def _extract_caption_quotes(text: str) -> list[str]:
 def _verify_caption_against_transcript(
     caption: str, wider_transcript: str,
 ) -> tuple[bool, list[str]]:
-    """Every double-quoted phrase in caption_x MUST appear (normalized
-    substring) in the clip's transcript (we check against the ±10s
-    widened window to be lenient). Returns (all_ok, missing_list)."""
+    """Check every double-quoted phrase in caption_x against the
+    widened transcript window. Returns (all_ok, missing_list) — the
+    caller treats missing as a WARN signal, not a drop reason, since
+    captions are editable in the UI."""
     quotes = _extract_caption_quotes(caption or "")
     if not quotes:
         return True, []
     hay = _normalize_for_match(wider_transcript)
     missing: list[str] = []
     for q in quotes:
-        # First 60 chars of the normalized quote. Enough to catch
-        # fabrications, lenient enough on transcription artefacts.
-        key = _normalize_for_match(q)[:60]
+        # First 30 chars of the normalized quote. Lenient enough
+        # that minor paraphrases of the latter half still pass.
+        key = _normalize_for_match(q)[:30]
         if key and key not in hay:
             missing.append(q)
     return len(missing) == 0, missing
