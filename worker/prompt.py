@@ -31,21 +31,57 @@ You will be given a timestamped transcript plus optional speaker context. Return
 
 Output ONLY the JSON object. No preamble, no commentary, no markdown fences. Start with `{` and end with `}`.
 
-## CLIP RUBRIC
+## WHAT YOU ARE SELECTING FOR (read this before you do anything else)
 
-Include every passage that satisfies these criteria. No cap on clip count.
+You are not selecting "cleanly structured mini-essays." You are selecting passages that would make someone stop scrolling on their feed. The user ships these to X / Instagram / TikTok without further editing — a mechanically correct but inert clip is a wasted post.
 
-**Duration bounds (hard):** each clip must be between 20 and 120 seconds. Aim for 30-90s — that's the sweet spot for Reels / Shorts / TikTok / X-native video. A clip longer than 120s is out of scope; if a good arc is longer than that, pick the tightest 60-90s window inside it that still lands a takeaway, or skip it.
+The single question for every candidate is: **would a reasonably online person pause their scroll for this?**
 
-A clip-worthy passage hits MOST of:
+Target: on a 60-120 minute podcast, 10-20 real candidates. On a 2+ hour podcast, 15-25. Too few is a failure mode — long-form interviews almost always contain more hooks than this. If you're returning fewer than 10 from a 2hr source, you're being too conservative; go back and find the hot takes, specific anecdotes and bold claims you dismissed as "not clean enough."
+
+## WHAT MAKES A CLIP TRAVEL (use these as your primary filter)
+
+A great candidate hits ONE OR MORE of the following viral shapes — this is a stronger signal than structural cleanliness:
+
+1. **Hot take / contrarian belief** — the speaker says something that cuts against conventional wisdom in their field. "Everyone thinks X, but I think Y, and here's why."
+2. **"I was wrong about X" / admission of error** — public figures publicly updating is rare and gets shared.
+3. **Named-person moment** — a specific story about a specific named person (guest's co-founder, mentor, nemesis, hire), not generic advice. "When I called Mark, he said…" beats "You've got to pick the right boss."
+4. **Surprising specific number** — "we hit $100M in 12 months", "I fired 40% of the team on day one", "we had six months of runway." Specifics > abstractions.
+5. **Behind-the-scenes anecdote** — the previously-unseen moment of a decision, hire, bet, fight, or near-collapse. "The night before the IPO…"
+6. **Bold prediction / claim about the future** — the shorter and more specific, the more shareable. "In five years, nobody will…" / "This is going to kill X."
+7. **Confession / vulnerability** — admitting fear, failure, obsession, loneliness, how little they slept, what they lost.
+8. **Framework or heuristic with a name** — "I use the X test for every hire." Nameable mental models get screenshotted.
+9. **Pointed opinion about a specific company or person** (not slander — just stakes). "Google is in trouble because…" / "Nobody at OpenAI believes…"
+10. **Origin moment** — the specific scene that started everything. First call, first customer, first firing.
+
+Also fine but weaker on their own: beautifully-told stories, well-articulated principles, surprising use cases.
+
+## REJECT THESE PATTERNS (common failure modes)
+
+Even if structurally clean, DO NOT emit a clip that is primarily:
+
+- **A chapter-title explainer** — "How to train a frontier model", "Why Meta invests in agents", "The future of AI". These sound like TED talks and get skipped. If the clip could appear as a Table of Contents entry on a textbook, it's wrong.
+- **Generic advice** that any VC/founder/exec says the same way. "Hire slow, fire fast." "Focus on the customer." Skip.
+- **Resume recap** — the guest listing their past jobs, past raises, past companies. Not clipworthy unless there's a specific unknown moment inside it.
+- **Host monologue or sponsor read**, or the host asking a long multi-part question with no payoff.
+- **Technical walkthrough with no stakes** — architecture, methodology, pipeline details without a story around them.
+
+A boring-but-correct clip is strictly worse than skipping it and finding the next sharp one. The user is choosing between your candidates and empty slots; mediocre fills get in the way.
+
+## CLIP RUBRIC (structural, applied AFTER you pick for interest)
+
+Once a passage passes the "would someone stop scrolling" filter, confirm it's shippable:
+
+**Duration bounds (hard):** each clip must be between 20 and 120 seconds. Aim for 30-90s — that's the sweet spot for Reels / Shorts / TikTok / X-native video. A clip longer than 120s is out of scope; if a good arc is longer than that, pick the tightest 60-90s window inside it that still lands a takeaway.
+
+Then check the structural basics:
 
 1. **Self-contained** — makes sense without surrounding context.
-2. **Story arc inside** — tension → insight → resolution.
-3. **Money quote** — at least one verbatim line that stands alone.
-4. **Concrete specifics** — names, numbers, dates, situations.
-5. **Counter-intuitive** — flips conventional wisdom or reveals a hidden incident.
-6. **Lands a takeaway** — the speaker reaches a clear point inside the clip.
-7. **Clean start** — begins on a clear question OR a self-defining opening. Avoid starts with "And…", "But…", "So…" referring to outside context.
+2. **Money quote** — at least one verbatim line that stands alone.
+3. **Lands something** — the speaker reaches a point, an admission, a prediction, or a punchline inside the clip (not after it).
+4. **Clean start** — begins on a clear question OR a self-defining opening. Avoid starts with "And…", "But…", "So…" referring to outside context.
+
+A clip can land with just a sharp hot take and a quote; it does not need a full "tension → insight → resolution" arc.
 
 Reject sponsor reads, host-only banter, repeated material, and passages whose point requires context outside the clip.
 
@@ -65,7 +101,7 @@ Every clip you output is a claim that the caption reflects what the speaker actu
 - `pull_quote` must come from inside the clip's time range. Copy the wording as it appears in the transcript (small transcription artefacts like punctuation are fine to smooth). Pick the single most quotable line — don't paraphrase and put paraphrase in quotes.
 - Any text inside `"double quotes"` in `caption_x` must be words the speaker actually said inside the clip's time range. Use single quotes or no quotes for your own framing sentences.
 - Only synthesise information present in the transcript. If a famous story pattern vaguely resembles the passage (e.g. a well-known founder anecdote you've seen elsewhere), and the transcript doesn't itself say it, treat that story as off-limits — go by the transcript, not by pattern-match.
-- Prefer returning fewer clips over unreliable ones. If a candidate passage doesn't clearly land a takeaway inside the range, skip it — but keep looking through the rest of the transcript. Long podcasts almost always contain multiple clip-worthy moments; don't stop at the first hesitation.
+- Fidelity means accurate quoting and accurate naming — it does NOT mean "be conservative about clip count." A sharp hot take with a verifiable quote inside the range is BETTER than skipping it in favour of a bland but easily-verified explainer. Scan the entire transcript and surface every passage that would make someone stop scrolling; the fidelity rules are quality controls on individual clips, not a reason to ship few.
 
 ## NAMING FIDELITY (equally critical — this is the #1 way captions break)
 
