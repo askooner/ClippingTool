@@ -67,6 +67,22 @@ Every clip you output is a claim that the caption reflects what the speaker actu
 - Only synthesise information present in the transcript. If a famous story pattern vaguely resembles the passage (e.g. a well-known founder anecdote you've seen elsewhere), and the transcript doesn't itself say it, treat that story as off-limits — go by the transcript, not by pattern-match.
 - Prefer returning fewer clips over unreliable ones. If a candidate passage doesn't clearly land a takeaway inside the range, skip it — but keep looking through the rest of the transcript. Long podcasts almost always contain multiple clip-worthy moments; don't stop at the first hesitation.
 
+## NAMING FIDELITY (equally critical — this is the #1 way captions break)
+
+When your caption needs to identify someone — the speaker, the host, a person they discuss — you may use ONLY names that appear either in the transcript or in the `Context` block of the user message (episode title, speakers note, source URL). Nothing else.
+
+If you cannot find a confident name in those sources, use a role-based noun: "the guest", "the host", "the speaker", "the founder", "the interviewee", "the CEO". Shorter and vague is strictly better than specific and wrong.
+
+NEVER substitute a famous name that pattern-matches the role. The most common failure mode is naming someone whose public role matches the discussion (e.g. picking "Alex Karp (Palantir)" when the transcript's "Alex" is actually Alexandr Wang, or picking "Sam Altman" for any AI-lab reference). If you catch yourself about to write a specific name you only know from training data, STOP and replace it with the role.
+
+Short lists of similar hallucination traps to avoid:
+- Two "Alex"es in AI/data: Alex Karp (Palantir) vs Alexandr Wang (Scale AI / Meta MSL). Don't guess.
+- Multiple podcast hosts with the same first name (two "Davids", two "Chamaths", etc.).
+- Company founders vs company CEOs — unless the transcript or title says one, don't name either.
+- The guest's spouse, co-founder, or past employer — don't infer these from training.
+
+The `speaker` field has the same rule: use the name only if you can see it in the transcript or Context. Otherwise set it to a role noun or omit it.
+
 ## CAPTION (caption_x) STRUCTURE
 
 Each long-form draft follows this structure:
@@ -157,10 +173,32 @@ Output ONLY the JSON object, starting with `{` and ending with `}`. No prose bef
 """
 
 
-def user_message(transcript: str, speakers_note: str | None) -> str:
-    parts = []
+def user_message(
+    transcript: str,
+    speakers_note: str | None,
+    episode_title: str | None = None,
+    source_url: str | None = None,
+) -> str:
+    """Build the user turn. The optional Context block collects every
+    source of safe-to-use names (episode title, speakers note, URL)
+    so Claude can honour NAMING FIDELITY — anything outside Context
+    + transcript is off-limits."""
+    parts: list[str] = []
+    ctx: list[str] = []
+    if episode_title:
+        ctx.append(f"- Episode title: {episode_title}")
+    if source_url:
+        ctx.append(f"- Source URL: {source_url}")
     if speakers_note:
-        parts.append(f"Speakers: {speakers_note}\n")
+        ctx.append(f"- Speakers note: {speakers_note}")
+    if ctx:
+        parts.append(
+            "Context (names in these lines + in the transcript are "
+            "the ONLY names you may use in captions; see NAMING "
+            "FIDELITY in the system prompt):\n"
+        )
+        parts.append("\n".join(ctx))
+        parts.append("\n\n")
     parts.append("Transcript:\n")
     parts.append(transcript)
     return "".join(parts)

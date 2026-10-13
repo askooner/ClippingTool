@@ -235,7 +235,22 @@ def analyze_project(project_id: str) -> dict:
                 "analyze_stage_pct": 0,
             }).eq("id", project_id).execute()
             speakers_note = _format_speakers(project.get("speakers"))
-            project_title, clips = _call_claude(transcript, speakers_note)
+            # Feed Claude the project title (oEmbed-populated for URL
+            # projects, user-typed or filename for uploads) and the
+            # source URL. These usually carry the guest's real name
+            # and are the single biggest guard against name
+            # hallucinations like "Alex Karp" standing in for
+            # "Alexandr Wang".
+            episode_title = (project.get("title") or "").strip() or None
+            source_url_ctx = (
+                project.get("source_ref") or ""
+            ).strip() if project.get("source_kind") == "youtube_url" else None
+            project_title, clips = _call_claude(
+                transcript,
+                speakers_note,
+                episode_title=episode_title,
+                source_url=source_url_ctx,
+            )
             print(
                 f"[{project_id}] Claude returned {len(clips)} candidates · "
                 f"project_title={project_title!r}"
@@ -1170,7 +1185,10 @@ def _format_speakers(speakers: Any) -> str | None:
 
 
 def _call_claude(
-    transcript: str, speakers_note: str | None
+    transcript: str,
+    speakers_note: str | None,
+    episode_title: str | None = None,
+    source_url: str | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Returns (project_title, clips). project_title may be None if
     Claude returned the older array-only shape."""
@@ -1181,7 +1199,17 @@ def _call_claude(
         model="claude-sonnet-4-5",
         max_tokens=16000,
         system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": user_message(transcript, speakers_note)}],
+        messages=[
+            {
+                "role": "user",
+                "content": user_message(
+                    transcript,
+                    speakers_note,
+                    episode_title=episode_title,
+                    source_url=source_url,
+                ),
+            }
+        ],
     )
 
     text = "".join(block.text for block in msg.content if block.type == "text").strip()
