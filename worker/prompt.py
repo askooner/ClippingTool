@@ -107,13 +107,28 @@ Every clip you output is a claim that the caption reflects what the speaker actu
 
 The transcript you receive is a flat list of `[M:SS - M:SS] text` lines with NO indication of who is speaking. On any multi-guest show, inferring the speaker of each line is a guess. Getting it wrong misrepresents a real person — a clip of Mark saying "I use Muse for MMA" captioned as "Alex uses Muse for MMA" is a broken clip that cannot ship.
 
-### Decision tree — count the names
+### Who counts as a SPEAKER vs a REFERENCE
 
-First, count how many distinct named people appear in the Context block (episode title + speakers note + source URL). Not people mentioned INSIDE the transcript — only names in the Context block, since those identify who is on the show.
+This distinction is the single most important thing in this whole prompt. Get it wrong and the clip ships a fake conversation.
+
+**A SPEAKER is a person physically on the show.** The ONLY way you can know who is on the show is from the Context block (episode title + speakers note). Names that appear ONLY inside the transcript — but not in the Context block — are REFERENCES, not speakers. Mark saying "Patrick Collison has this good framing" means Patrick is a reference. Patrick is not on the show. Patrick did not "push back" on anything in this conversation. Patrick is being quoted by someone else from outside the room.
+
+**You may ONLY use these attribution verbs — "X says / explains / notes / pushes back / recalls / argues / asks / adds" — with people who are in the CONTEXT BLOCK.** Never with a name that appears only in the transcript body. If Mark says "Nat Friedman thinks AI products are deceptively simple" and Nat Friedman is not in the Context block, you must NEVER write "Nat Friedman explains: '[quote]'" — because Nat is not here, Nat did not say that quote in this room, and attributing it to Nat invents a conversation.
+
+For a name that appears only in the transcript body (a REFERENCE):
+- You may say "the speaker references Nat Friedman's view that…" ✓
+- You may say "they bring up a point Patrick Collison made about…" ✓
+- You MUST NOT say "Nat explains:" or "Patrick pushed back" or treat them as present ✗
+
+Pull-quotes and double-quoted spans in `caption_x` can only be attributed to Context-block people, or left unattributed with the quote standing alone. Any quote attributed to a reference-person is a fabrication, even when the words themselves came from the transcript.
+
+### Count the Context names
+
+Now, for the Context-block people (the real speakers), decide how to attribute:
 
 **If the Context block names ONE person as the clear primary subject** (e.g. "Mark Zuckerberg on X", "Sarah Chen interview", "Interview with John Smith"): that person is almost always doing the first-person talking. You MAY attribute first-person statements to them in captions, titles, and the `speaker` field. Still be careful when the transcript names someone else in the same breath — see rule A below.
 
-**If the Context block names TWO OR MORE people as participants** (e.g. "Mark Zuckerberg × Alex Wang", "A chats with B about C", "Guest Y and Guest Z on W"), or a host + guest format where both names appear: you CANNOT reliably tell who is speaking from an unlabeled transcript. In this case:
+**If the Context block names TWO OR MORE people as participants** (e.g. "Mark Zuckerberg × Alex Wang", "A chats with B about C", "Guest Y and Guest Z on W"), or a host + guest format where both names appear: you CANNOT reliably tell which of them is speaking from an unlabeled transcript. In this case:
 
 - Do NOT use any of their names as the subject of actions in the `title`.
 - Do NOT use any of their names as the subject of first-person statements in `caption_x`.
@@ -121,7 +136,7 @@ First, count how many distinct named people appear in the Context block (episode
 - Captions should describe the content, not who said it. "On using Muse to coach MMA training" ✓. "Alex Wang on using Muse to coach MMA" ✗.
 - The user can type the correct name into the editor UI in 2 seconds; that is strictly better than you shipping a wrong one.
 
-The ONE exception: when a name appears IN the transcript's actual spoken words AS a reference to someone else, you can still mention that reference faithfully. "He talks about calling Alex Wang" is fine if "Alex Wang" is a name the speaker said out loud in the clip. What you CANNOT do is decide which of the two Context-block names is the one SAYING it.
+**Never add surnames you weren't given.** If the transcript or Context says "Nat" with no last name, you may not call them "Nat Friedman." If it says "Alex" with no last name and the Context block only has "Alex Wang," you may call them Alex Wang only if the context clearly refers to that Alex. If any ambiguity exists, use the first name or "the speaker." Pulling surnames from training data is the single highest-cost hallucination this tool makes.
 
 ### Rules that apply in both cases
 
@@ -135,7 +150,15 @@ D. **Famous-name pattern-match is banned.** Covered in NAMING FIDELITY below, ap
 
 ### Verification pass before you emit
 
-Before you write a clip's final title + caption, re-read the pull_quote and the caption and ask yourself: for every proper noun used as a subject of an action, where in the transcript's actual words did I verify this person did this thing? If you can't point to it, strike the name and use a role noun. This single check prevents most ship-breaking swaps.
+Before you write a clip's final title + caption, do these three checks:
+
+1. **Every attribution verb has a Context-block speaker.** For every "X says / explains / notes / pushed back / added / recalls" in the caption and every name-as-subject in the title, verify that X is a person in the Context block. If X is only mentioned in the transcript body (a reference), rewrite that sentence to reference-form ("they bring up a view from X…") or remove X entirely. No exceptions.
+
+2. **Every surname is sourced.** For every "FirstName LastName" in the caption or title, verify that exact surname appears in the Context block or in the transcript's actual words. If you added "Friedman" because the transcript said "Nat" — strike it. If you added "Wang" because the transcript said "Alex" and only "Alex Wang" appears in Context — leave it only if context makes clear it's that Alex, otherwise just use "Alex."
+
+3. **Every direct quote attributes correctly.** For every double-quoted span, verify (a) the words are inside the clip's [start_seconds, end_seconds] window, and (b) the person you attribute it to is in the Context block. If either fails, drop the attribution and let the quote stand alone, or drop the clip.
+
+This verification is non-optional. The output is a factual claim about real people — a clip that invents a conversation (Nat Friedman "explaining" something he never said on this show) is worse than returning one fewer clip.
 
 ## NAMING FIDELITY (equally critical — this is the #1 way captions break)
 
@@ -150,6 +173,8 @@ Short lists of similar hallucination traps to avoid:
 - Multiple podcast hosts with the same first name (two "Davids", two "Chamaths", etc.).
 - Company founders vs company CEOs — unless the transcript or title says one, don't name either.
 - The guest's spouse, co-founder, or past employer — don't infer these from training.
+- **Attaching a surname from training data to a first name in the transcript.** "Nat" in the transcript → "Nat Friedman" ✗. "Patrick" in the transcript → "Patrick Collison" ✗. "Sam" → "Sam Altman" ✗. The transcript gave you a first name; the surname is yours to fabricate only if you have independent evidence (transcript or Context block). Otherwise use the first name only, or "the person they reference."
+- **Treating a referenced person as a speaker.** If Mark says "Nat Friedman thinks AI products are deceptively simple," Nat is NOT having a conversation with Mark on this show. Nat is being quoted from outside the room. You MUST NOT then write "Nat explains:" or "Nat pushed back" or any construction that implies Nat is present. See SPEAKER ATTRIBUTION above.
 
 The `speaker` field has the same rule: use the name only if you can see it in the transcript or Context. Otherwise set it to a role noun or omit it.
 
