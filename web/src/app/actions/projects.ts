@@ -140,6 +140,83 @@ export async function retryAnalyze(
   return { ok: result.ok, error: result.error };
 }
 
+/**
+ * Re-analyze a project that already has clips. Deletes every clip
+ * that hasn't been rendered yet (keeps rendered + currently-rendering
+ * clips so the user doesn't lose work), clears the modal_job_id so
+ * retryAnalyze actually fires a new run, and kicks the worker.
+ *
+ * This is the "I didn't like the first batch of ideas / captions"
+ * escape hatch — the user clicks it once and gets a fresh set of
+ * candidates from the current prompt + metadata pipeline. Keeps
+ * them from having to re-upload or paste the URL again.
+ */
+export async function reanalyzeProject(
+  projectId: string,
+): Promise<{ ok: boolean; error?: string; deletedCount?: number }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const admin = createAdminClient();
+
+  const { data: project } = await admin
+    .from("projects")
+    .select("id, user_id, status")
+    .eq("id", projectId)
+    .single();
+  if (!project || project.user_id !== user.id) {
+    return { ok: false, error: "Project not found." };
+  }
+  if (project.status === "analyzing") {
+    return { ok: false, error: "Already analyzing." };
+  }
+
+  // Delete every clip that is NOT rendered and NOT currently
+  // rendering. "pending" / "failed" / null are all safe to drop —
+  // they're just AI candidates that haven't produced an MP4.
+  const { data: toDelete } = await admin
+    .from("clips")
+    .select("id")
+    .eq("project_id", projectId)
+    .not("render_status", "in", "(done,rendering)");
+  const deletedCount = toDelete?.length ?? 0;
+  if (deletedCount > 0) {
+    const ids = toDelete!.map((c) => c.id);
+    const { error: delErr } = await admin
+      .from("clips")
+      .delete()
+      .in("id", ids);
+    if (delErr) {
+      return { ok: false, error: `Failed to clear old clips: ${delErr.message}` };
+    }
+  }
+
+  // Clear the modal_job_id + reset analyze stage so retryAnalyze
+  // actually kicks a fresh run.
+  await admin
+    .from("projects")
+    .update({
+      status: "pending",
+      modal_job_id: null,
+      analyze_stage: null,
+      analyze_stage_pct: null,
+      analyze_started_at: null,
+      error_message: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", projectId);
+
+  const res = await retryAnalyze(projectId, { force: true });
+  if (!res.ok) {
+    return { ok: false, error: res.error, deletedCount };
+  }
+  revalidatePath(`/project/${projectId}`);
+  return { ok: true, deletedCount };
+}
+
 export type RenderStyleInput = {
   aspect_ratio: string;
   caption_style: Record<string, unknown>;

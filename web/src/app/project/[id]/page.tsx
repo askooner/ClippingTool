@@ -11,6 +11,7 @@ import { ShortcutsHelp } from "@/components/shortcuts-help";
 import { AutoPoller } from "@/components/auto-poller";
 import { AutoTrigger } from "@/components/auto-trigger";
 import { ClipsBoard, type BoardClip } from "@/components/clips-board";
+import { ReanalyzeButton } from "@/components/reanalyze-button";
 import { RetryAnalyzeButton } from "@/components/retry-analyze-button";
 import { createClient } from "@/lib/supabase/server";
 
@@ -66,7 +67,14 @@ export default async function ProjectPage({
               {project.source_ref}
             </p>
           </div>
-          <StatusBadge status={project.status} />
+          <div className="flex items-center gap-3">
+            {(project.status === "awaiting_selection" ||
+              project.status === "done" ||
+              project.status === "failed") ? (
+              <ReanalyzeButton projectId={project.id} />
+            ) : null}
+            <StatusBadge status={project.status} />
+          </div>
         </div>
 
         <div>

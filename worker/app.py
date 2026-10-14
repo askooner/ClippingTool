@@ -235,21 +235,45 @@ def analyze_project(project_id: str) -> dict:
                 "analyze_stage_pct": 0,
             }).eq("id", project_id).execute()
             speakers_note = _format_speakers(project.get("speakers"))
-            # Feed Claude the project title (oEmbed-populated for URL
-            # projects, user-typed or filename for uploads) and the
-            # source URL. These usually carry the guest's real name
-            # and are the single biggest guard against name
-            # hallucinations like "Alex Karp" standing in for
-            # "Alexandr Wang".
+            # Feed Claude everything we can know about the source
+            # BEFORE calling it. For URL projects, pull full YouTube
+            # metadata (title, description, uploader/channel, chapter
+            # titles) via yt-dlp's info endpoint — zero media
+            # bandwidth. Episode descriptions almost always name the
+            # host + guests + their roles, which is exactly what
+            # Claude needs to attribute speech correctly.
             episode_title = (project.get("title") or "").strip() or None
-            source_url_ctx = (
-                project.get("source_ref") or ""
-            ).strip() if project.get("source_kind") == "youtube_url" else None
+            source_url_ctx: str | None = None
+            video_description: str | None = None
+            video_uploader: str | None = None
+            video_chapters: list[dict] | None = None
+            if project.get("source_kind") == "youtube_url":
+                source_url_ctx = (project.get("source_ref") or "").strip() or None
+                if source_url_ctx:
+                    yt_meta = _yt_dlp_metadata(source_url_ctx)
+                    if yt_meta:
+                        # Prefer yt-dlp's title over the oEmbed one
+                        # (richer, no truncation).
+                        if yt_meta.get("title") and not episode_title:
+                            episode_title = yt_meta["title"]
+                        elif yt_meta.get("title"):
+                            # Keep whichever is longer — descriptions
+                            # pack more context.
+                            if len(yt_meta["title"]) > len(episode_title or ""):
+                                episode_title = yt_meta["title"]
+                        video_description = yt_meta.get("description")
+                        video_uploader = (
+                            yt_meta.get("uploader") or yt_meta.get("channel")
+                        )
+                        video_chapters = yt_meta.get("chapters")
             project_title, clips = _call_claude(
                 transcript,
                 speakers_note,
                 episode_title=episode_title,
                 source_url=source_url_ctx,
+                video_description=video_description,
+                video_uploader=video_uploader,
+                video_chapters=video_chapters,
             )
             print(
                 f"[{project_id}] Claude returned {len(clips)} candidates · "
@@ -704,6 +728,73 @@ def _yt_dlp_run(args: list[str], url: str, timeout: int = 600) -> None:
         ]
         reason = reason_lines[-1] if reason_lines else "yt-dlp exited non-zero"
         raise RuntimeError(f"yt-dlp failed: {reason}")
+
+
+def _yt_dlp_metadata(url: str) -> dict | None:
+    """Fetch video metadata (title, description, uploader, channel,
+    chapters) without downloading the media itself. One cheap request
+    through the YouTube extractor — no video bandwidth, just the info
+    endpoint. Returns a dict with the useful fields, or None if the
+    pull fails for any reason (we don't want metadata to block
+    analyze — the main audio pull is the critical path)."""
+    args = _yt_dlp_base_args() + [
+        "--skip-download",
+        "--dump-single-json",
+        "--no-warnings",
+    ]
+    try:
+        result = _yt_dlp_run_capture(args, url, timeout=120)
+    except Exception as e:
+        print(f"[meta] yt-dlp metadata fetch failed (non-fatal): {e}", flush=True)
+        return None
+    try:
+        info = json.loads(result)
+    except Exception as e:
+        print(f"[meta] JSON parse failed (non-fatal): {e}", flush=True)
+        return None
+    meta: dict = {}
+    for key in ("title", "description", "uploader", "channel", "uploader_id"):
+        v = info.get(key)
+        if isinstance(v, str) and v.strip():
+            meta[key] = v.strip()
+    chapters = info.get("chapters")
+    if isinstance(chapters, list) and chapters:
+        meta["chapters"] = [
+            {"title": c.get("title"), "start": c.get("start_time")}
+            for c in chapters
+            if isinstance(c, dict) and isinstance(c.get("title"), str)
+        ]
+    print(
+        f"[meta] title={meta.get('title', '?')[:60]!r} · "
+        f"channel={meta.get('channel', '?')[:40]!r} · "
+        f"desc={len(meta.get('description', ''))} chars · "
+        f"chapters={len(meta.get('chapters', []))}",
+        flush=True,
+    )
+    return meta or None
+
+
+def _yt_dlp_run_capture(
+    args: list[str], url: str, timeout: int = 120,
+) -> str:
+    """Like _yt_dlp_run but returns stdout instead of just raising on
+    failure. Used for metadata JSON dumps that we need to parse."""
+    env = os.environ.copy()
+    proxy = os.environ.get("YT_DLP_PROXY", "").strip()
+    if proxy:
+        env.setdefault("YT_DLP_PROXY", proxy)
+        args = args + ["--proxy", proxy]
+    result = subprocess.run(
+        [*args, url],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    if result.returncode != 0:
+        tail = "\n".join(result.stderr.strip().splitlines()[-5:])
+        raise RuntimeError(f"yt-dlp exited {result.returncode}: {tail}")
+    return result.stdout
 
 
 def _yt_dlp_audio_only(url: str, out: Path) -> None:
@@ -1189,6 +1280,9 @@ def _call_claude(
     speakers_note: str | None,
     episode_title: str | None = None,
     source_url: str | None = None,
+    video_description: str | None = None,
+    video_uploader: str | None = None,
+    video_chapters: list[dict] | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Returns (project_title, clips). project_title may be None if
     Claude returned the older array-only shape."""
@@ -1207,6 +1301,9 @@ def _call_claude(
                     speakers_note,
                     episode_title=episode_title,
                     source_url=source_url,
+                    video_description=video_description,
+                    video_uploader=video_uploader,
+                    video_chapters=video_chapters,
                 ),
             }
         ],

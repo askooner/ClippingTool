@@ -273,24 +273,56 @@ def user_message(
     speakers_note: str | None,
     episode_title: str | None = None,
     source_url: str | None = None,
+    video_description: str | None = None,
+    video_uploader: str | None = None,
+    video_chapters: list[dict] | None = None,
 ) -> str:
-    """Build the user turn. The optional Context block collects every
-    source of safe-to-use names (episode title, speakers note, URL)
-    so Claude can honour NAMING FIDELITY — anything outside Context
-    + transcript is off-limits."""
+    """Build the user turn. The Context block collects every source
+    of safe-to-use names (episode title, YouTube description,
+    uploader/channel, chapters, speakers note, URL). SPEAKER
+    ATTRIBUTION in the system prompt keys off this block — anyone
+    named here is a potential speaker; anyone named only in the
+    transcript body is a reference, not a speaker."""
     parts: list[str] = []
     ctx: list[str] = []
     if episode_title:
         ctx.append(f"- Episode title: {episode_title}")
+    if video_uploader:
+        ctx.append(f"- Channel / uploader: {video_uploader}")
     if source_url:
         ctx.append(f"- Source URL: {source_url}")
     if speakers_note:
-        ctx.append(f"- Speakers note: {speakers_note}")
+        ctx.append(f"- Speakers note (user-provided): {speakers_note}")
+    if video_chapters:
+        chap_lines = []
+        for c in video_chapters[:40]:  # cap at 40 chapters
+            title = (c.get("title") or "").strip()
+            start = c.get("start")
+            if not title:
+                continue
+            if isinstance(start, (int, float)):
+                m = int(start // 60)
+                s = int(start % 60)
+                chap_lines.append(f"    - [{m}:{s:02d}] {title}")
+            else:
+                chap_lines.append(f"    - {title}")
+        if chap_lines:
+            ctx.append("- Chapters:\n" + "\n".join(chap_lines))
+    if video_description:
+        # Cap description at ~2000 chars — YouTube descriptions can be
+        # enormous (sponsor plugs, links, boilerplate) and we want the
+        # first-paragraph "who's on the show" part, not the merch
+        # links.
+        desc = video_description.strip()
+        if len(desc) > 2000:
+            desc = desc[:2000].rstrip() + "…"
+        ctx.append(f"- Video description:\n{desc}")
     if ctx:
         parts.append(
-            "Context (names in these lines + in the transcript are "
-            "the ONLY names you may use in captions; see NAMING "
-            "FIDELITY in the system prompt):\n"
+            "Context (the ONLY place to learn who is on the show — "
+            "see SPEAKER vs REFERENCE in the system prompt. Names "
+            "here identify SPEAKERS; names mentioned only inside "
+            "the transcript body are REFERENCES, not speakers):\n"
         )
         parts.append("\n".join(ctx))
         parts.append("\n\n")
