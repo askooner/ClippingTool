@@ -371,6 +371,12 @@ def render_clip(clip_id: str) -> dict:
             # 2. Reframe to target aspect ratio
             reframed = tmpdir / "reframed.mp4"
             _ffmpeg_reframe(cut, reframed, aspect)
+            if not _probe_has_video(reframed):
+                raise RuntimeError(
+                    "Reframe produced an audio-only file (source "
+                    "lost its video stream). Re-render — the source "
+                    "pull likely failed to grab video this time."
+                )
             print(f"[{clip_id}] reframed to {aspect}")
 
             # 3. Transcribe the clip audio for word-level caption timings
@@ -818,18 +824,64 @@ def _yt_dlp_segment(url: str, start_s: float, end_s: float, out: Path) -> None:
     """Render-time pull: just the [start_s, end_s] window at true 1080p.
     --force-keyframes-at-cuts re-encodes the boundaries so the resulting
     mp4 starts exactly at start_s (relative time 0). Downstream code can
-    treat it as an already-cut segment."""
+    treat it as an already-cut segment.
+
+    Format selector is hardened against the audio-only fallback bug: on
+    some YouTube videos the top-tier `bestvideo+bestaudio` merge fails
+    (PO Token / extractor regression), and the old `best[ext=mp4]/best`
+    fallback would silently pick an audio-only m4a — the user then got
+    a "video" file with no picture. Every tier below the preferred
+    merge now carries a `[vcodec!=none]` guard so audio-only can NEVER
+    be the winning format for a render. If every tier fails, yt-dlp
+    errors out loudly instead."""
     section = f"*{start_s:.2f}-{end_s:.2f}"
     args = _yt_dlp_base_args() + [
         "--download-sections", section,
         "--force-keyframes-at-cuts",
         "-f",
-        "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+        # Preferred: 1080p mp4 video + m4a audio, merged.
+        "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/"
+        # Second: any video + any audio (webm/opus if that's all YT serves).
+        "bestvideo[height<=1080]+bestaudio/"
+        # Third: a progressive mp4 that has BOTH streams in one file.
+        "best[ext=mp4][vcodec!=none][acodec!=none]/"
+        # Fourth: any single file with a video stream.
+        "best[vcodec!=none]",
         "--merge-output-format", "mp4",
         "-o", str(out),
     ]
     print(f"[dl] yt-dlp SEGMENT {section} → {out.name}", flush=True)
     _yt_dlp_run(args, url)
+    # Belt-and-braces check: regardless of format selector, verify the
+    # downloaded file actually has a video stream before we hand it to
+    # the render pipeline. yt-dlp has surprised us before.
+    if not _probe_has_video(out):
+        raise RuntimeError(
+            "yt-dlp returned a file with no video stream (YouTube's "
+            "extractor is likely blocking the video format for this "
+            "video right now). Try re-rendering in a minute — the "
+            "residential proxy rotates IPs."
+        )
+
+
+def _probe_has_video(path: Path) -> bool:
+    """Return True iff ffprobe sees at least one video stream in path.
+    Guards every render against the audio-only-mp4 failure mode."""
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-select_streams", "v",
+                "-show_entries", "stream=codec_type",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            capture_output=True, text=True, check=True, timeout=30,
+        )
+        return "video" in result.stdout
+    except Exception as e:
+        print(f"[probe] has_video check failed: {e}", flush=True)
+        return False
 
 
 def _cobalt_download(url: str, out: Path) -> None:
