@@ -1221,18 +1221,27 @@ def _slice_raw_transcript(
 
 def _snap_range_to_segments(
     segments: list[dict], start_s: float, end_s: float,
-    max_snap: float = 7.0,
+    max_snap: float = 12.0,
 ) -> tuple[float, float]:
     """Snap [start_s, end_s] OUTWARD to natural pause boundaries.
 
     Start: snap backward to the start of the earliest segment within
     max_snap. This preserves the opening of the current speaker.
 
-    End: snap forward to a segment.end BUT prefer one that's
-    followed by a real silence gap (>=0.6s) — meaning the current
-    speaker finished their thought and someone else is about to
-    reply or there's a pause. Avoids running into the next speaker's
-    partial response that we don't want to include."""
+    End: snap forward, giving the speaker room to finish their thought.
+    Window is 12s (was 7s — too narrow for slow talkers / long stories;
+    users were reporting clips cutting mid-sentence). Within that
+    window:
+
+      1. If there's a natural pause boundary (segment followed by
+         >=0.6s silence), use the CLOSEST one — speaker reached a
+         clean stop.
+      2. Else, fall back to the LATEST segment-end in the window.
+         Not the closest — if no natural pause exists we want to
+         extend as far forward as we can inside the window to catch
+         the real end of the thought, not truncate at the first word
+         boundary Claude's end_s happens to be near.
+      3. Else (window has no segment ends at all), use Claude's end."""
     new_start = start_s
     best_dist = float("inf")
     for s in segments:
@@ -1269,13 +1278,17 @@ def _snap_range_to_segments(
         if natural:
             gap_candidates.append((dist, s["end"]))
 
-    # Prefer a pause-boundary end; fall back to any boundary; final
-    # fallback is Claude's number.
     if gap_candidates:
+        # Natural pause exists — use the CLOSEST one (speaker reached
+        # a clean stop; don't overextend into the next topic).
         gap_candidates.sort()
         new_end = gap_candidates[0][1]
     elif any_candidates:
-        any_candidates.sort()
+        # No natural pause in window — speaker is mid-story. Extend
+        # to the LATEST segment-end so the clip lands on at least a
+        # word boundary further along, giving the thought time to
+        # resolve instead of chopping off at the first segment end.
+        any_candidates.sort(key=lambda t: t[1], reverse=True)
         new_end = any_candidates[0][1]
     else:
         new_end = end_s
