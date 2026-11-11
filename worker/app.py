@@ -835,7 +835,7 @@ def _yt_dlp_segment(url: str, start_s: float, end_s: float, out: Path) -> None:
     be the winning format for a render. If every tier fails, yt-dlp
     errors out loudly instead."""
     section = f"*{start_s:.2f}-{end_s:.2f}"
-    args = _yt_dlp_base_args() + [
+    base = _yt_dlp_base_args() + [
         "--download-sections", section,
         "--force-keyframes-at-cuts",
         "-f",
@@ -850,18 +850,55 @@ def _yt_dlp_segment(url: str, start_s: float, end_s: float, out: Path) -> None:
         "--merge-output-format", "mp4",
         "-o", str(out),
     ]
-    print(f"[dl] yt-dlp SEGMENT {section} → {out.name}", flush=True)
-    _yt_dlp_run(args, url)
-    # Belt-and-braces check: regardless of format selector, verify the
-    # downloaded file actually has a video stream before we hand it to
-    # the render pipeline. yt-dlp has surprised us before.
-    if not _probe_has_video(out):
-        raise RuntimeError(
-            "yt-dlp returned a file with no video stream (YouTube's "
-            "extractor is likely blocking the video format for this "
-            "video right now). Try re-rendering in a minute — the "
-            "residential proxy rotates IPs."
+    expected_s = end_s - start_s
+    # One retry pass. `--download-sections` on long YouTube videos
+    # occasionally truncates on a fragment boundary (flaky proxy
+    # connection, extractor hiccup) and hands us a clip that's seconds
+    # instead of minutes. Retrying rotates the residential proxy IP
+    # and almost always picks up a clean download. On second failure
+    # we raise loud instead of shipping a broken clip.
+    last_got: float | None = None
+    for attempt in range(2):
+        if out.exists():
+            out.unlink()
+        print(
+            f"[dl] yt-dlp SEGMENT {section} → {out.name} "
+            f"(attempt {attempt + 1}/2, expected {expected_s:.1f}s)",
+            flush=True,
         )
+        _yt_dlp_run(list(base), url)
+        if not _probe_has_video(out):
+            print("[dl] no video stream in downloaded segment", flush=True)
+            continue
+        try:
+            got = _probe_duration(out)
+        except Exception as e:
+            print(f"[dl] duration probe failed: {e}", flush=True)
+            continue
+        last_got = got
+        # Allow ±2s tolerance at the HIGH end (keyframe padding) and
+        # require at least 90% of expected at the LOW end. A clip that
+        # is 23s when it should be 132s is a truncation, not a
+        # rounding error.
+        if got >= max(5.0, expected_s * 0.9):
+            if attempt > 0:
+                print(f"[dl] segment OK on retry ({got:.1f}s)", flush=True)
+            return
+        print(
+            f"[dl] segment TRUNCATED · got {got:.1f}s of expected "
+            f"{expected_s:.1f}s — retrying with fresh proxy IP",
+            flush=True,
+        )
+    # Both attempts failed. Surface the truncation so the user sees
+    # it in the UI and can re-render instead of getting a broken MP4.
+    got_str = f"{last_got:.1f}" if last_got is not None else "0.0"
+    raise RuntimeError(
+        f"Segment download kept truncating "
+        f"(got {got_str}s of {expected_s:.1f}s expected). This is "
+        f"usually a flaky YouTube fragment download — hit Re-render "
+        f"in a minute, the residential proxy rotates IPs and the "
+        f"next try usually succeeds."
+    )
 
 
 def _probe_has_video(path: Path) -> bool:
