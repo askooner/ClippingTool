@@ -408,10 +408,14 @@ export async function updateClipRange(
     .single();
   if (!clip) return { ok: false, error: "Clip not found." };
   if (clip.user_id !== user.id) return { ok: false, error: "Not yours." };
-  if (clip.render_status === "done" || clip.render_status === "rendering") {
+  // Block retrim only while a render is in flight (concurrency
+  // hazard). "done" clips can be retrimmed freely — the stored MP4
+  // goes stale until the user hits Re-render, which is the whole
+  // point of the Preview-edits tab.
+  if (clip.render_status === "rendering") {
     return {
       ok: false,
-      error: "Can't retrim a clip that's already rendered.",
+      error: "Clip is rendering — wait for it to finish, then retrim.",
     };
   }
 
