@@ -95,9 +95,9 @@ export function ClipPreview({
       if (nextStart !== start) s = Math.max(0, e - 5);
       else e = s + 5;
     }
-    if (e - s > 180) {
-      if (nextStart !== start) s = e - 180;
-      else e = s + 180;
+    if (e - s > 240) {
+      if (nextStart !== start) s = e - 240;
+      else e = s + 240;
     }
     setStart(s);
     setEnd(e);

@@ -334,7 +334,7 @@ export async function updateClipStyle(
 
 /**
  * Adjust the start/end seconds of a clip that hasn't been rendered
- * yet. Enforces 5-180s duration and start < end.
+ * yet. Enforces 5-240s duration and start < end.
  */
 /**
  * Bail out of an in-flight render pass. Sets project.status back to
@@ -399,7 +399,7 @@ export async function updateClipRange(
   const s = Math.max(0, Math.round(startSeconds * 10) / 10);
   const e = Math.max(0, Math.round(endSeconds * 10) / 10);
   if (e - s < 5) return { ok: false, error: "Clip must be at least 5s." };
-  if (e - s > 180) return { ok: false, error: "Clip cannot exceed 180s." };
+  if (e - s > 240) return { ok: false, error: "Clip cannot exceed 240s." };
 
   const { data: clip } = await supabase
     .from("clips")

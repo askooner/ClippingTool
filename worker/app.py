@@ -348,10 +348,10 @@ def render_clip(clip_id: str) -> dict:
             duration_s = end_s - start_s
             # Hard cap: anything above this is short-form-out-of-scope
             # and reliably blows disk / upload on a T4 container.
-            if duration_s > 180:
+            if duration_s > 240:
                 raise RuntimeError(
                     f"Clip too long for short-form render: {duration_s:.0f}s. "
-                    f"Cap is 180s. Re-analyze to get shorter candidates."
+                    f"Cap is 240s. Trim the end in the editor to fit."
                 )
 
             source, is_presliced = _get_render_source(

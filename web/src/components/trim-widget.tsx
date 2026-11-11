@@ -8,7 +8,7 @@ import { updateClipRange } from "@/app/actions/projects";
  * Trim start/end for a candidate clip. No video preview (analyze
  * only pulled audio for URL projects), so this is timestamp-based:
  * numeric labels + −/+ nudge buttons and range inputs for coarse
- * control. Debounced save on release; enforces 5-180s + start<end
+ * control. Debounced save on release; enforces 5-240s + start<end
  * both client- and server-side.
  */
 export function TrimWidget({
@@ -63,9 +63,9 @@ export function TrimWidget({
       if (nextStart !== start) s = Math.max(0, e - 5);
       else e = s + 5;
     }
-    if (e - s > 180) {
-      if (nextStart !== start) s = e - 180;
-      else e = s + 180;
+    if (e - s > 240) {
+      if (nextStart !== start) s = e - 240;
+      else e = s + 240;
     }
     setStart(s);
     setEnd(e);
