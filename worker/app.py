@@ -524,15 +524,19 @@ def _get_render_source(
 ) -> tuple[Path, bool]:
     """Render entrypoint. Returns (path, is_presliced).
 
-    URL projects pull just the [start_s, end_s] window at true 1080p —
-    quality goes UP vs the old 720p-upscaled flow, and bandwidth is
-    only spent on segments the user actually chose to render.
-    Upload projects use the cached full video and let ffmpeg slice it."""
+    URL projects now cache the FULL 1080p video on the Modal Volume
+    on first render, then slice locally with ffmpeg for every
+    subsequent clip. Per-segment yt-dlp pulls were timing out through
+    the residential proxy — a ranged download of a 2hr podcast means
+    pulling a lot of data to reach the window, and 600s wasn't
+    enough. Caching trades one slow first-render for N fast, reliable
+    renders afterward.
+
+    Upload projects: unchanged — use the cached full video and let
+    ffmpeg slice it."""
     kind = project["source_kind"]
     if kind == "youtube_url":
-        seg = tmpdir / "segment.mp4"
-        _yt_dlp_segment(project["source_ref"], start_s, end_s, seg)
-        return seg, True
+        return _pull_video_cached_url(project, tmpdir), False
     if kind == "upload":
         return _pull_source_cached(sb, project, tmpdir), False
     raise RuntimeError(f"Unknown source_kind: {kind}")
@@ -566,6 +570,64 @@ def _pull_audio_cached_url(project: dict, tmpdir: Path) -> Path:
         source_cache.commit()
         size_mb = cache_path.stat().st_size / (1024 * 1024)
         print(f"[cache] AUDIO SAVED · {size_mb:.1f} MB", flush=True)
+    except Exception as e:
+        print(f"[cache] save failed (non-fatal): {e}", flush=True)
+
+    return local
+
+
+def _pull_video_cached_url(project: dict, tmpdir: Path) -> Path:
+    """Volume-cached FULL video pull for URL render. The first render
+    for a project pays the full-video download cost (slow on a 2hr
+    podcast through a residential proxy — can take 5-15 min). Every
+    subsequent render for the same project is a cache hit + a local
+    ffmpeg cut, which is seconds.
+
+    This replaces the per-segment yt-dlp flow that was timing out at
+    600s on long videos: `--download-sections` + `--force-keyframes-at-cuts`
+    still has to pull most of the video to reach the segment window,
+    and we were paying that cost on every render. Caching the full
+    video amortises the download across all clips from a project."""
+    project_id = project["id"]
+    ref = project["source_ref"]
+    cache_path = Path(CACHE_MOUNT) / "sources" / f"{project_id}.video.mp4"
+
+    try:
+        source_cache.reload()
+    except Exception as e:
+        print(f"[cache] reload failed (non-fatal): {e}")
+
+    if cache_path.exists() and cache_path.stat().st_size > 0:
+        size_mb = cache_path.stat().st_size / (1024 * 1024)
+        print(f"[cache] VIDEO HIT · {size_mb:.1f} MB", flush=True)
+        local = tmpdir / "source.mp4"
+        shutil.copy(cache_path, local)
+        return local
+
+    print(
+        f"[cache] VIDEO MISS · pulling full 1080p video for {project_id} "
+        f"(first render is slow; later renders cache-hit)",
+        flush=True,
+    )
+    local = tmpdir / "source.mp4"
+    _yt_dlp_video_full(ref, local)
+
+    # Sanity: the file we just pulled must have an actual video
+    # stream, same guard the segment flow had.
+    if not _probe_has_video(local):
+        raise RuntimeError(
+            "yt-dlp returned a file with no video stream. YouTube's "
+            "extractor is likely blocking the video format right now. "
+            "Hit Re-render in a minute — the residential proxy rotates "
+            "IPs on retry."
+        )
+
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(local, cache_path)
+        source_cache.commit()
+        size_mb = cache_path.stat().st_size / (1024 * 1024)
+        print(f"[cache] VIDEO SAVED · {size_mb:.1f} MB", flush=True)
     except Exception as e:
         print(f"[cache] save failed (non-fatal): {e}", flush=True)
 
@@ -803,6 +865,27 @@ def _yt_dlp_run_capture(
     return result.stdout
 
 
+def _yt_dlp_video_full(url: str, out: Path) -> None:
+    """Pull the full video at up to 1080p (video + audio merged to mp4).
+    Used once per project at first-render time; subsequent renders
+    cache-hit on the Volume. Timeout is generous (30 min) because a
+    2hr podcast through a residential proxy can take 10-15 min and
+    we never want to bail just-before-done."""
+    args = _yt_dlp_base_args() + [
+        "-f",
+        # Same hardened waterfall as _yt_dlp_segment — audio-only can
+        # never win because every fallback carries [vcodec!=none].
+        "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/"
+        "bestvideo[height<=1080]+bestaudio/"
+        "best[ext=mp4][vcodec!=none][acodec!=none]/"
+        "best[vcodec!=none]",
+        "--merge-output-format", "mp4",
+        "-o", str(out),
+    ]
+    print(f"[dl] yt-dlp FULL VIDEO → {out.name} (may take 5-15 min)", flush=True)
+    _yt_dlp_run(args, url, timeout=30 * 60)
+
+
 def _yt_dlp_audio_only(url: str, out: Path) -> None:
     """Analyze-time pull: audio-only. Prefer m4a but accept any audio
     container yt-dlp finds — some YouTube videos only expose webm/opus
@@ -817,7 +900,10 @@ def _yt_dlp_audio_only(url: str, out: Path) -> None:
         "-o", str(out),
     ]
     print(f"[dl] yt-dlp AUDIO-ONLY → {out.name}", flush=True)
-    _yt_dlp_run(args, url)
+    # 20min timeout: a 2hr podcast's audio through a flaky residential
+    # proxy has legitimately taken 10+ min. The old 10min default was
+    # firing on real-world long podcasts (see analyze FAILED logs).
+    _yt_dlp_run(args, url, timeout=20 * 60)
 
 
 def _yt_dlp_segment(url: str, start_s: float, end_s: float, out: Path) -> None:
