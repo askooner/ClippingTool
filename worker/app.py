@@ -83,6 +83,10 @@ heavy_image = (
         "anthropic>=0.39.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
+        # Rescues Claude's occasional unescaped-quote / missing-comma
+        # JSON output instead of failing the whole analyze over one
+        # bad character.
+        "json-repair>=0.30.0",
     )
     .run_commands(
         "python -c 'from faster_whisper import WhisperModel; WhisperModel(\"medium.en\", device=\"cpu\")'"
@@ -1502,24 +1506,56 @@ def _call_claude(
 
 
 def _parse_clip_json(raw: str) -> tuple[str | None, list[dict]]:
+    """Parse Claude's clip JSON. Tries strict json.loads first, then
+    falls back to json_repair for the common failure mode: unescaped
+    double-quotes inside string values (which happens when Claude
+    writes pull-quotes or caption_x content with raw " in the speech
+    being quoted). Finally falls back to the legacy bare-array
+    shape for backwards compatibility."""
     raw = re.sub(r"^```(?:json)?\s*", "", raw)
     raw = re.sub(r"\s*```$", "", raw)
+
+    def _try_object(slice_raw: str) -> tuple[str | None, list[dict]] | None:
+        parsed: dict | None = None
+        try:
+            parsed = json.loads(slice_raw)
+        except json.JSONDecodeError as strict_err:
+            # Repair pass: json_repair handles unescaped quotes,
+            # trailing commas, missing commas between fields, and a
+            # few other LLM-common mistakes. Installed in heavy_image.
+            try:
+                import json_repair
+                repaired = json_repair.loads(slice_raw)
+                if isinstance(repaired, dict):
+                    parsed = repaired
+                    print(
+                        f"[parse] strict JSON failed ({strict_err}); "
+                        f"json_repair rescued",
+                        flush=True,
+                    )
+            except Exception as repair_err:
+                print(
+                    f"[parse] json_repair also failed: {repair_err}",
+                    flush=True,
+                )
+        if parsed is None:
+            return None
+        if isinstance(parsed, dict) and isinstance(parsed.get("clips"), list):
+            title = parsed.get("project_title")
+            if isinstance(title, str):
+                title = title.strip() or None
+            else:
+                title = None
+            return title, parsed["clips"]
+        return None
 
     # Prefer the new object shape { project_title, clips: [...] }
     obj_start = raw.find("{")
     obj_end = raw.rfind("}")
     if obj_start != -1 and obj_end > obj_start:
-        try:
-            parsed = json.loads(raw[obj_start : obj_end + 1])
-            if isinstance(parsed, dict) and isinstance(parsed.get("clips"), list):
-                title = parsed.get("project_title")
-                if isinstance(title, str):
-                    title = title.strip() or None
-                else:
-                    title = None
-                return title, parsed["clips"]
-        except json.JSONDecodeError:
-            pass  # fall through to array parse
+        result = _try_object(raw[obj_start : obj_end + 1])
+        if result is not None:
+            return result
 
     # Legacy: Claude returned a bare array.
     start = raw.find("[")
@@ -1528,7 +1564,12 @@ def _parse_clip_json(raw: str) -> tuple[str | None, list[dict]]:
         raise RuntimeError(
             f"Claude did not return valid JSON. Got: {raw[:400]}"
         )
-    clips = json.loads(raw[start : end + 1])
+    array_slice = raw[start : end + 1]
+    try:
+        clips = json.loads(array_slice)
+    except json.JSONDecodeError:
+        import json_repair
+        clips = json_repair.loads(array_slice)
     if not isinstance(clips, list):
         raise RuntimeError("Parsed JSON is not an array")
     return None, clips
