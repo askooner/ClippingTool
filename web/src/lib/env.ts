@@ -44,6 +44,9 @@ export const env = {
     get renderUrl() {
       return process.env.MODAL_RENDER_URL || undefined;
     },
+    get pollUrl() {
+      return process.env.MODAL_POLL_URL || undefined;
+    },
     get workerToken() {
       return process.env.CLIP_ENGINE_WORKER_TOKEN || undefined;
     },

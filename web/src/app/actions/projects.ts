@@ -939,7 +939,7 @@ export async function devSimulateAnalyze(projectId: string): Promise<void> {
 // helpers
 // ─────────────────────────────────────────────────────────────────────
 
-async function callModal(
+export async function callModal(
   url: string | undefined,
   payload: Record<string, unknown>,
   label: string,

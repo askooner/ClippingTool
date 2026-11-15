@@ -1900,6 +1900,244 @@ def _fmt_ass_time(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
+# ═════════════════════════════════════════════════════════════════════
+# WATCHLIST POLLER — slice 2 of the auto-flow
+# ═════════════════════════════════════════════════════════════════════
+#
+# Every 4 hours the scheduled `poll_watched_feeds` function walks the
+# `watched_feeds` table and inserts newly-dropped episodes into the
+# `incoming_episodes` table for user triage. Also exposed as a manual
+# HTTPS dispatcher so the /watchlist page can kick a poll on demand.
+#
+# YouTube RSS gives us the 15 most recent videos per channel for free
+# (no API key, no rate limits worth worrying about). Any feed whose
+# source_ref is still an @handle (never resolved) gets upgraded to a
+# UCxxx channel ID on first poll via yt-dlp metadata, then cached.
+
+@app.function(image=lite_image, secrets=secrets, timeout=60)
+@modal.fastapi_endpoint(method="POST")
+def start_poll(payload: dict) -> dict:
+    """Manually kick the watchlist poller. Used by the 'Poll now'
+    button on /watchlist for immediate feedback."""
+    _check_token(payload)
+    call = poll_watched_feeds.spawn()
+    return {"call_id": call.object_id}
+
+
+@app.function(
+    image=heavy_image,
+    secrets=secrets,
+    timeout=20 * 60,
+    schedule=modal.Period(hours=4),
+)
+def poll_watched_feeds() -> dict:
+    """Walk every active feed, fetch latest videos via RSS, insert
+    new ones into incoming_episodes. Resolves @handle refs to
+    channel IDs on first touch."""
+    sb = _supabase()
+    feeds = (
+        sb.table("watched_feeds")
+        .select("id, user_id, kind, source_ref, title, thumbnail_url")
+        .eq("active", True)
+        .execute()
+        .data
+        or []
+    )
+    print(f"[poll] walking {len(feeds)} active feed(s)", flush=True)
+
+    total_new = 0
+    for feed in feeds:
+        try:
+            new_count = _poll_one_feed(sb, feed)
+            total_new += new_count
+        except Exception as e:
+            import traceback
+            print(
+                f"[poll] feed {feed['id']} ({feed['source_ref']}) FAILED: {e}\n"
+                f"{traceback.format_exc()}",
+                flush=True,
+            )
+    print(f"[poll] done · {total_new} new episode(s) across all feeds", flush=True)
+    return {"feeds": len(feeds), "new_episodes": total_new}
+
+
+def _poll_one_feed(sb, feed: dict) -> int:
+    """Resolve the feed's channel ID if needed, fetch RSS, upsert any
+    new episodes into incoming_episodes. Returns the number of new
+    rows inserted."""
+    import urllib.request
+    import xml.etree.ElementTree as ET
+
+    feed_id = feed["id"]
+    user_id = feed["user_id"]
+    kind = feed["kind"]
+    ref = feed["source_ref"]
+
+    # Resolve @handle → UCxxx on first touch and cache it.
+    channel_id: str | None = None
+    if kind == "youtube_channel" and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", ref):
+        channel_id = ref
+    elif kind in {"youtube_handle", "youtube_channel"}:
+        handle_url = (
+            ref if ref.startswith("http") else f"https://www.youtube.com/{ref}"
+        )
+        resolved = _resolve_youtube_channel_id(handle_url)
+        if not resolved:
+            print(f"[poll] could not resolve channel for {ref!r}; skipping", flush=True)
+            return 0
+        channel_id = resolved["channel_id"]
+        update_payload: dict = {
+            "kind": "youtube_channel",
+            "source_ref": channel_id,
+        }
+        # Backfill title/thumbnail if the user left them blank.
+        if not feed.get("title") and resolved.get("title"):
+            update_payload["title"] = resolved["title"][:200]
+        if not feed.get("thumbnail_url") and resolved.get("thumbnail_url"):
+            update_payload["thumbnail_url"] = resolved["thumbnail_url"]
+        sb.table("watched_feeds").update(update_payload).eq("id", feed_id).execute()
+        print(
+            f"[poll] resolved {ref!r} → {channel_id} "
+            f"({resolved.get('title', '')!r})",
+            flush=True,
+        )
+    else:
+        print(f"[poll] unknown feed kind {kind!r}; skipping", flush=True)
+        return 0
+
+    rss_url = (
+        f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
+    )
+    try:
+        req = urllib.request.Request(
+            rss_url,
+            headers={"User-Agent": "Mozilla/5.0 (clip-engine poller)"},
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = resp.read()
+    except Exception as e:
+        print(f"[poll] RSS fetch failed for {channel_id}: {e}", flush=True)
+        return 0
+
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError as e:
+        print(f"[poll] RSS parse failed for {channel_id}: {e}", flush=True)
+        return 0
+
+    ns = {
+        "atom": "http://www.w3.org/2005/Atom",
+        "yt": "http://www.youtube.com/xml/schemas/2015",
+        "media": "http://search.yahoo.com/mrss/",
+    }
+    entries = root.findall("atom:entry", ns)
+    rows_to_insert: list[dict] = []
+    for entry in entries:
+        vid_el = entry.find("yt:videoId", ns)
+        if vid_el is None or not (vid_el.text or "").strip():
+            continue
+        video_id = vid_el.text.strip()
+        title_el = entry.find("atom:title", ns)
+        title = (title_el.text or "").strip() if title_el is not None else None
+        published_el = entry.find("atom:published", ns)
+        published_at = (
+            (published_el.text or "").strip() if published_el is not None else None
+        )
+        media_group = entry.find("media:group", ns)
+        description = None
+        thumbnail_url = None
+        if media_group is not None:
+            desc_el = media_group.find("media:description", ns)
+            if desc_el is not None and desc_el.text:
+                description = desc_el.text.strip()[:2000]
+            thumb_el = media_group.find("media:thumbnail", ns)
+            if thumb_el is not None:
+                thumbnail_url = thumb_el.get("url")
+        rows_to_insert.append({
+            "user_id": user_id,
+            "feed_id": feed_id,
+            "source_video_id": video_id,
+            "source_url": f"https://www.youtube.com/watch?v={video_id}",
+            "title": title,
+            "description": description,
+            "thumbnail_url": thumbnail_url,
+            "published_at": published_at,
+            "status": "new",
+        })
+
+    if not rows_to_insert:
+        _mark_feed_polled(sb, feed_id)
+        return 0
+
+    # Idempotent insert: `on_conflict` on the (feed_id, source_video_id)
+    # unique index means re-polling the same feed inserts nothing new.
+    res = (
+        sb.table("incoming_episodes")
+        .upsert(
+            rows_to_insert,
+            on_conflict="feed_id,source_video_id",
+            ignore_duplicates=True,
+        )
+        .execute()
+    )
+    inserted = len(res.data or [])
+    print(
+        f"[poll] feed {channel_id}: {len(rows_to_insert)} RSS entries, "
+        f"{inserted} new episode(s)",
+        flush=True,
+    )
+    _mark_feed_polled(sb, feed_id)
+    return inserted
+
+
+def _mark_feed_polled(sb, feed_id: str) -> None:
+    sb.table("watched_feeds").update({
+        "last_polled_at": _now_iso(),
+    }).eq("id", feed_id).execute()
+
+
+def _resolve_youtube_channel_id(channel_url: str) -> dict | None:
+    """Resolve an @handle URL to a stable UCxxx channel ID + title +
+    avatar via yt-dlp metadata (one cheap API call, no video pulled).
+    Returns dict with channel_id, title, thumbnail_url — or None."""
+    args = _yt_dlp_base_args() + [
+        "--skip-download",
+        "--dump-single-json",
+        "--playlist-items", "1",
+        "--no-warnings",
+    ]
+    try:
+        raw = _yt_dlp_run_capture(args, channel_url, timeout=120)
+    except Exception as e:
+        print(f"[resolve] yt-dlp failed for {channel_url}: {e}", flush=True)
+        return None
+    try:
+        info = json.loads(raw)
+    except Exception as e:
+        print(f"[resolve] JSON parse failed: {e}", flush=True)
+        return None
+
+    # yt-dlp returns either a playlist info dict (channel) or a bare
+    # video info dict. Prefer channel-level fields; fall back to the
+    # nested entry.
+    channel_id = (
+        info.get("channel_id")
+        or info.get("uploader_id")
+        or (info.get("entries") or [{}])[0].get("channel_id")
+    )
+    if not channel_id or not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel_id):
+        return None
+
+    title = info.get("channel") or info.get("uploader") or info.get("title")
+    thumbs = info.get("thumbnails") or []
+    thumbnail_url = thumbs[-1].get("url") if thumbs else None
+    return {
+        "channel_id": channel_id,
+        "title": title,
+        "thumbnail_url": thumbnail_url,
+    }
+
+
 @app.local_entrypoint()
 def main() -> None:
     project_id = os.environ.get("TEST_PROJECT_ID")

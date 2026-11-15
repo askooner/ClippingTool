@@ -32,11 +32,14 @@ export default async function WatchlistPage() {
           Clip Engine
         </Link>
         <div className="flex items-center gap-3 text-sm">
+          <Link href="/incoming" className="text-zinc-400 hover:text-white">
+            Incoming
+          </Link>
           <Link
             href="/dashboard"
             className="text-zinc-400 hover:text-white"
           >
-            ← Back to dashboard
+            ← Dashboard
           </Link>
           <form action={logout}>
             <button
