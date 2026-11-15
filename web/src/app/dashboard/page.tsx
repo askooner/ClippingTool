@@ -63,6 +63,12 @@ export default async function DashboardPage() {
         </Link>
         <div className="flex items-center gap-3 text-sm">
           <Link
+            href="/watchlist"
+            className="text-zinc-400 hover:text-white"
+          >
+            Watchlist
+          </Link>
+          <Link
             href="/account"
             className="hidden truncate text-zinc-400 hover:text-white sm:inline-block sm:max-w-[220px]"
           >
