@@ -1962,12 +1962,15 @@ def poll_watched_feeds() -> dict:
 
 
 def _poll_one_feed(sb, feed: dict) -> int:
-    """Resolve the feed's channel ID if needed, fetch RSS, upsert any
-    new episodes into incoming_episodes. Returns the number of new
-    rows inserted."""
-    import urllib.request
-    import xml.etree.ElementTree as ET
+    """Resolve the feed's channel ID if needed, list the latest ~15
+    videos via yt-dlp (same Webshare-proxied path as analyze/render),
+    upsert any new episodes into incoming_episodes. Returns the
+    number of new rows inserted.
 
+    We used to use YouTube's free RSS endpoint, but it 404s from
+    Modal's IP range — YouTube rate-limits cloud providers on the
+    feeds endpoint. yt-dlp through the residential proxy sidesteps
+    that cleanly."""
     feed_id = feed["id"]
     user_id = feed["user_id"]
     kind = feed["kind"]
@@ -2005,62 +2008,45 @@ def _poll_one_feed(sb, feed: dict) -> int:
         print(f"[poll] unknown feed kind {kind!r}; skipping", flush=True)
         return 0
 
-    rss_url = (
-        f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
-    )
+    # Pull the 15 most-recent videos via yt-dlp flat-playlist. Fast
+    # (metadata only, no video pulled), proxy-friendly, no dependency
+    # on YouTube's RSS endpoint.
+    channel_url = f"https://www.youtube.com/channel/{channel_id}/videos"
     try:
-        req = urllib.request.Request(
-            rss_url,
-            headers={"User-Agent": "Mozilla/5.0 (clip-engine poller)"},
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            body = resp.read()
+        entries = _yt_dlp_channel_videos(channel_url, limit=15)
     except Exception as e:
-        print(f"[poll] RSS fetch failed for {channel_id}: {e}", flush=True)
+        print(f"[poll] yt-dlp list failed for {channel_id}: {e}", flush=True)
+        _mark_feed_polled(sb, feed_id)
         return 0
 
-    try:
-        root = ET.fromstring(body)
-    except ET.ParseError as e:
-        print(f"[poll] RSS parse failed for {channel_id}: {e}", flush=True)
-        return 0
-
-    ns = {
-        "atom": "http://www.w3.org/2005/Atom",
-        "yt": "http://www.youtube.com/xml/schemas/2015",
-        "media": "http://search.yahoo.com/mrss/",
-    }
-    entries = root.findall("atom:entry", ns)
     rows_to_insert: list[dict] = []
     for entry in entries:
-        vid_el = entry.find("yt:videoId", ns)
-        if vid_el is None or not (vid_el.text or "").strip():
+        video_id = (entry.get("id") or "").strip()
+        if not video_id:
             continue
-        video_id = vid_el.text.strip()
-        title_el = entry.find("atom:title", ns)
-        title = (title_el.text or "").strip() if title_el is not None else None
-        published_el = entry.find("atom:published", ns)
-        published_at = (
-            (published_el.text or "").strip() if published_el is not None else None
-        )
-        media_group = entry.find("media:group", ns)
-        description = None
-        thumbnail_url = None
-        if media_group is not None:
-            desc_el = media_group.find("media:description", ns)
-            if desc_el is not None and desc_el.text:
-                description = desc_el.text.strip()[:2000]
-            thumb_el = media_group.find("media:thumbnail", ns)
-            if thumb_el is not None:
-                thumbnail_url = thumb_el.get("url")
+        title = (entry.get("title") or "").strip() or None
+        # flat-playlist doesn't include per-video description or
+        # thumbnails reliably; construct thumbnail from the stable
+        # YouTube URL pattern + leave description null (user has
+        # the "open on youtube" link on the card).
+        thumbnail_url = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+        duration = entry.get("duration")
+        duration_secs = int(duration) if isinstance(duration, (int, float)) else None
+        # yt-dlp's timestamp is unix-seconds when present.
+        ts = entry.get("timestamp")
+        if isinstance(ts, (int, float)) and ts > 0:
+            published_at = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+        else:
+            published_at = None
         rows_to_insert.append({
             "user_id": user_id,
             "feed_id": feed_id,
             "source_video_id": video_id,
             "source_url": f"https://www.youtube.com/watch?v={video_id}",
             "title": title,
-            "description": description,
+            "description": None,
             "thumbnail_url": thumbnail_url,
+            "duration_secs": duration_secs,
             "published_at": published_at,
             "status": "new",
         })
@@ -2094,6 +2080,28 @@ def _mark_feed_polled(sb, feed_id: str) -> None:
     sb.table("watched_feeds").update({
         "last_polled_at": _now_iso(),
     }).eq("id", feed_id).execute()
+
+
+def _yt_dlp_channel_videos(channel_url: str, limit: int = 15) -> list[dict]:
+    """List the most-recent `limit` videos on a channel using yt-dlp's
+    flat-playlist mode. Metadata only — no videos pulled. Routed
+    through the same Webshare proxy as the heavy downloads so Modal
+    IPs aren't the ones calling YouTube directly."""
+    args = _yt_dlp_base_args() + [
+        "--skip-download",
+        "--flat-playlist",
+        "--playlist-end", str(limit),
+        "--dump-single-json",
+        "--no-warnings",
+    ]
+    raw = _yt_dlp_run_capture(args, channel_url, timeout=180)
+    try:
+        info = json.loads(raw)
+    except Exception as e:
+        print(f"[poll] JSON parse failed for {channel_url}: {e}", flush=True)
+        return []
+    entries = info.get("entries")
+    return entries if isinstance(entries, list) else []
 
 
 def _resolve_youtube_channel_id(channel_url: str) -> dict | None:
