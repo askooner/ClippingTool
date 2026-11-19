@@ -14,6 +14,13 @@ import { createClient } from "@/lib/supabase/server";
 export type TypefullyConfig = {
   apiKey: string;
   connectedAt: string;
+  /**
+   * v2 Typefully nests draft endpoints under `/v2/social-sets/{id}/drafts`,
+   * so we need to know which social set to push to. Resolved lazily
+   * on first push and cached here; cleared on disconnect.
+   */
+  socialSetId?: number;
+  socialSetName?: string;
 };
 
 export async function saveTypefullyKey(
@@ -148,24 +155,44 @@ export async function pushClipToTypefully(
     ? `${base}\n\n${options.extraTail}`
     : base;
 
-  const body: Record<string, unknown> = {
-    content,
-    threadify: options.threadify ?? false,
-    auto_retweet_enabled: false,
-    auto_plug_enabled: false,
-  };
-  if (options.schedule) body["schedule-date"] = options.schedule;
+  // v2 migration (Nov 2026): Typefully's v2 API differs from v1 in
+  // three ways: Bearer auth, endpoints nested under social sets, and
+  // the create-draft body is {platforms:{x:{enabled,posts:[{text}]}}}.
+  // Scheduling isn't a POST field — you POST a draft, then PATCH it
+  // with publish_at (ISO date or "next-free-slot") or publish_at="now".
+  //
+  // Full flow:
+  //   1. Resolve a social_set_id (cached in TypefullyConfig).
+  //   2. POST /v2/social-sets/{id}/drafts with the caption as one post.
+  //   3. If a schedule was requested, PATCH the new draft with publish_at.
+  //   4. Return the draft's share URL.
 
-  let res: Response;
-  try {
-    res = await fetch("https://api.typefully.com/v1/drafts/", {
-      method: "POST",
-      headers: {
-        "X-API-KEY": apiKey,
-        "Content-Type": "application/json",
+  const config = integ?.config as TypefullyConfig | undefined;
+  const socialSetId = await _resolveSocialSetId(user.id, apiKey, config);
+  if (!socialSetId.ok) return socialSetId;
+
+  const createBody = {
+    platforms: {
+      x: {
+        enabled: true,
+        posts: [{ text: content }],
       },
-      body: JSON.stringify(body),
-    });
+    },
+  };
+
+  let createRes: Response;
+  try {
+    createRes = await fetch(
+      `https://api.typefully.com/v2/social-sets/${socialSetId.id}/drafts`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(createBody),
+      },
+    );
   } catch (e) {
     return {
       ok: false,
@@ -174,9 +201,9 @@ export async function pushClipToTypefully(
     };
   }
 
-  if (!res.ok) {
-    const txt = await res.text();
-    if (res.status === 401 || res.status === 403) {
+  if (!createRes.ok) {
+    const txt = await createRes.text();
+    if (createRes.status === 401 || createRes.status === 403) {
       return {
         ok: false,
         error:
@@ -186,16 +213,134 @@ export async function pushClipToTypefully(
     }
     return {
       ok: false,
-      error: `Typefully ${res.status}: ${txt.slice(0, 400)}`,
+      error: `Typefully create ${createRes.status}: ${txt.slice(0, 400)}`,
+    };
+  }
+  const created = (await createRes.json()) as {
+    id?: number | string;
+    share_url?: string;
+  };
+  const draftId = created.id != null ? String(created.id) : undefined;
+
+  // Scheduling: v2 does this via PATCH. "next-free-slot" and ISO
+  // datetimes both go into publish_at. "now" publishes immediately.
+  // If no schedule requested, the draft is saved as "draft" status.
+  if (options.schedule && draftId) {
+    const patchBody: Record<string, unknown> = {
+      publish_at: options.schedule,
+    };
+    const patchRes = await fetch(
+      `https://api.typefully.com/v2/social-sets/${socialSetId.id}/drafts/${draftId}`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(patchBody),
+      },
+    );
+    if (!patchRes.ok) {
+      const txt = await patchRes.text();
+      // Draft was created but scheduling failed; surface it so the
+      // user knows to schedule manually in Typefully.
+      return {
+        ok: false,
+        shareUrl: created.share_url,
+        draftId,
+        error:
+          `Draft saved, but scheduling failed: Typefully PATCH ${patchRes.status}: ` +
+          txt.slice(0, 300),
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    shareUrl: created.share_url,
+    draftId,
+  };
+}
+
+/**
+ * Lazy-resolve the user's social_set_id via GET /v2/social-sets.
+ * Cached in TypefullyConfig after first lookup so subsequent pushes
+ * skip the extra round-trip. If the user has multiple social sets,
+ * prefer one that has X/Twitter enabled; otherwise use the first one
+ * returned.
+ */
+async function _resolveSocialSetId(
+  userId: string,
+  apiKey: string,
+  config: TypefullyConfig | undefined,
+): Promise<
+  | { ok: true; id: number }
+  | { ok: false; error: string }
+> {
+  if (config?.socialSetId && Number.isFinite(config.socialSetId)) {
+    return { ok: true, id: config.socialSetId };
+  }
+
+  let res: Response;
+  try {
+    res = await fetch("https://api.typefully.com/v2/social-sets?limit=50", {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+  } catch (e) {
+    return {
+      ok: false,
+      error:
+        e instanceof Error
+          ? `Network resolving social sets: ${e.message}`
+          : "Couldn't reach Typefully to resolve social sets.",
+    };
+  }
+  if (!res.ok) {
+    const txt = await res.text();
+    return {
+      ok: false,
+      error: `Typefully social-sets ${res.status}: ${txt.slice(0, 300)}`,
     };
   }
   const data = (await res.json()) as {
-    id?: string | number;
-    share_url?: string;
+    results?: Array<{
+      id?: number;
+      name?: string;
+      platforms?: Record<string, unknown>;
+    }>;
   };
-  return {
-    ok: true,
-    shareUrl: data.share_url,
-    draftId: data.id != null ? String(data.id) : undefined,
+  const sets = data.results ?? [];
+  if (sets.length === 0) {
+    return {
+      ok: false,
+      error:
+        "No social sets found on this Typefully account. Add an X account in Typefully → Social Sets first.",
+    };
+  }
+  // Prefer a set whose platforms object mentions `x`.
+  const preferred =
+    sets.find((s) => s.platforms && "x" in (s.platforms ?? {})) ?? sets[0];
+  const id = preferred.id;
+  if (typeof id !== "number") {
+    return {
+      ok: false,
+      error: "Typefully returned a social set without a numeric id.",
+    };
+  }
+
+  // Cache on the user_integrations row so the next push skips this call.
+  const admin = createAdminClient();
+  const nextConfig: TypefullyConfig = {
+    apiKey,
+    connectedAt: config?.connectedAt ?? new Date().toISOString(),
+    socialSetId: id,
+    socialSetName: preferred.name,
   };
+  await admin
+    .from("user_integrations")
+    .update({ config: nextConfig, updated_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .eq("provider", "typefully");
+
+  return { ok: true, id };
 }
