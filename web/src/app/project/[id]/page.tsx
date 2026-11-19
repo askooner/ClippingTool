@@ -11,7 +11,9 @@ import { ShortcutsHelp } from "@/components/shortcuts-help";
 import { AutoPoller } from "@/components/auto-poller";
 import { AutoTrigger } from "@/components/auto-trigger";
 import { ClipsBoard, type BoardClip } from "@/components/clips-board";
+import { ProjectClipLengthPicker } from "@/components/clip-length-picker";
 import { ReanalyzeButton } from "@/components/reanalyze-button";
+import type { ClipLengthPref } from "@/lib/clip-limits";
 import { RetryAnalyzeButton } from "@/components/retry-analyze-button";
 import { createClient } from "@/lib/supabase/server";
 
@@ -67,7 +69,12 @@ export default async function ProjectPage({
               {project.source_ref}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <ProjectClipLengthPicker
+              projectId={project.id}
+              initial={(project.clip_length_pref as ClipLengthPref) ?? "any"}
+              disabled={project.status === "analyzing"}
+            />
             {(project.status === "awaiting_selection" ||
               project.status === "done" ||
               project.status === "failed") ? (
@@ -165,7 +172,7 @@ async function BoardView({ projectId }: { projectId: string }) {
   const { data: clips } = await supabase
     .from("clips")
     .select(
-      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, caption_x, caption_instagram, caption_youtube, caption_linkedin",
+      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, boundary_flag, caption_x, caption_instagram, caption_youtube, caption_linkedin",
     )
     .eq("project_id", projectId)
     .order("candidate_index");

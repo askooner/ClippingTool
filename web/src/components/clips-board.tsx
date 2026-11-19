@@ -16,6 +16,7 @@ import { ClipPreview } from "@/components/clip-preview";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
 import { PushToTypefullyButton } from "@/components/push-to-typefully";
 import { TrimWidget } from "@/components/trim-widget";
+import { MAX_CLIP_SECONDS } from "@/lib/clip-limits";
 import { VideoPlayer } from "@/components/video-player";
 
 export type BoardClip = {
@@ -35,6 +36,10 @@ export type BoardClip = {
   style_locked: boolean;
   render_status: string;
   error_message: string | null;
+  // Set by analyze when a clip lands on / over the max duration —
+  // almost always means the end was chosen by the cap, not the
+  // thought. Flagged clips can't be rendered until retrimmed.
+  boundary_flag: string | null;
   caption_x: string | null;
   caption_instagram: string | null;
   caption_youtube: string | null;
@@ -150,6 +155,7 @@ export function ClipsBoard({
   ).length;
 
   function toggle(clipId: string, next: boolean) {
+    if (next && clips.find((c) => c.id === clipId)?.boundary_flag) return;
     setClips((prev) =>
       prev.map((c) => (c.id === clipId ? { ...c, selected: next } : c)),
     );
@@ -160,11 +166,12 @@ export function ClipsBoard({
 
   function bulkToggle(next: boolean) {
     // Only apply to candidates — never touch already-rendered clips.
-    const candidates = clips.filter((c) => c.render_status !== "done");
+    const candidates = clips.filter(
+      (c) => c.render_status !== "done" && !(next && c.boundary_flag),
+    );
+    const ids = new Set(candidates.map((c) => c.id));
     setClips((prev) =>
-      prev.map((c) =>
-        c.render_status === "done" ? c : { ...c, selected: next },
-      ),
+      prev.map((c) => (ids.has(c.id) ? { ...c, selected: next } : c)),
     );
     startTransition(async () => {
       await Promise.all(candidates.map((c) => toggleClipSelected(c.id, next)));
@@ -180,7 +187,9 @@ export function ClipsBoard({
   function updateRange(clipId: string, start: number, end: number) {
     setClips((prev) =>
       prev.map((c) =>
-        c.id === clipId ? { ...c, start_seconds: start, end_seconds: end } : c,
+        c.id === clipId
+          ? { ...c, start_seconds: start, end_seconds: end, boundary_flag: null }
+          : c,
       ),
     );
   }
@@ -435,8 +444,14 @@ function MobileRail({
                   type="checkbox"
                   checked={c.selected}
                   onChange={(e) => onToggle(c.id, e.target.checked)}
-                  disabled={disabled || isDone}
-                  title={isDone ? "Already rendered" : "Include in render"}
+                  disabled={disabled || isDone || !!c.boundary_flag}
+                  title={
+                    isDone
+                      ? "Already rendered"
+                      : c.boundary_flag
+                        ? flagLabel(c.boundary_flag)
+                        : "Include in render"
+                  }
                   className="mt-1 h-4 w-4 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
                 />
                 <button
@@ -448,6 +463,7 @@ function MobileRail({
                     <span>{formatTime(c.start_seconds)}</span>
                     <span>·</span>
                     <span>{formatDuration(c.end_seconds - c.start_seconds)}</span>
+                    {c.boundary_flag ? <FlagDot flag={c.boundary_flag} /> : null}
                     <StatusDot status={c.render_status} />
                   </div>
                   <div
@@ -495,8 +511,14 @@ function RailRow({
         type="checkbox"
         checked={clip.selected}
         onChange={(e) => onToggle(e.target.checked)}
-        disabled={disabled || status === "done"}
-        title={status === "done" ? "Already rendered" : "Include in render"}
+        disabled={disabled || status === "done" || !!clip.boundary_flag}
+        title={
+          status === "done"
+            ? "Already rendered"
+            : clip.boundary_flag
+              ? flagLabel(clip.boundary_flag)
+              : "Include in render"
+        }
         className="mt-1 h-3.5 w-3.5 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-30"
       />
       <button type="button" onClick={onFocus} className="flex-1 text-left">
@@ -512,6 +534,7 @@ function RailRow({
           <span>{formatTime(clip.start_seconds)}</span>
           <span>·</span>
           <span>{formatDuration(duration)}</span>
+          {clip.boundary_flag ? <FlagDot flag={clip.boundary_flag} /> : null}
           <StatusDot status={status} />
         </div>
       </button>
@@ -657,6 +680,13 @@ function MainPane({
             </>
           ) : null}
         </div>
+        {clip.boundary_flag && !rendered ? (
+          <p className="mt-2 rounded-md border border-amber-700/60 bg-amber-950/40 px-2.5 py-1.5 text-xs text-amber-200">
+            {flagLabel(clip.boundary_flag)}. The end was set by the length
+            cap, not by the thought ending. Trim it to where the point
+            lands to enable rendering.
+          </p>
+        ) : null}
       </div>
       {rendered ? (
         <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
@@ -676,7 +706,7 @@ function MainPane({
         <IncludeToggle
           selected={clip.selected}
           onToggle={onToggle}
-          disabled={disabled}
+          disabled={disabled || !!clip.boundary_flag}
         />
       )}
     </header>
@@ -804,6 +834,24 @@ function MetaChip({ label, mono }: { label: string; mono?: boolean }) {
       }`}
     >
       {label}
+    </span>
+  );
+}
+
+function flagLabel(flag: string): string {
+  if (flag === "hit_max_duration") {
+    return `Flagged: hit the ${MAX_CLIP_SECONDS / 60}-min max — no clear end found`;
+  }
+  return `Flagged: ${flag}`;
+}
+
+function FlagDot({ flag }: { flag: string }) {
+  return (
+    <span
+      title={flagLabel(flag)}
+      className="rounded bg-amber-500/20 px-1 text-[9px] font-semibold uppercase tracking-wide text-amber-300"
+    >
+      flag
     </span>
   );
 }

@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { createProject } from "@/app/actions/projects";
+import { ClipLengthPicker } from "@/components/clip-length-picker";
+import type { ClipLengthPref } from "@/lib/clip-limits";
 import { createClient } from "@/lib/supabase/client";
 
 type Mode = "url" | "upload";
@@ -17,6 +19,7 @@ export function NewProjectForm() {
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
   const [speakers, setSpeakers] = useState("");
+  const [clipLength, setClipLength] = useState<ClipLengthPref>("any");
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -89,6 +92,7 @@ export function NewProjectForm() {
         url,
         title: title || undefined,
         speakers: speakers || undefined,
+        clipLength,
       });
       if (!result.ok) {
         setError(result.error);
@@ -153,6 +157,7 @@ export function NewProjectForm() {
       sourceExt: ext,
       speakers: speakers || undefined,
       thumbnailDataUrl,
+      clipLength,
     });
     if (!result.ok) {
       setError(result.error);
@@ -254,6 +259,14 @@ export function NewProjectForm() {
           subtitle={`${(file.size / (1024 * 1024)).toFixed(1)} MB`}
         />
       ) : null}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-xs font-medium text-zinc-400">Clip length</span>
+        <ClipLengthPicker value={clipLength} onChange={setClipLength} disabled={busy} />
+        <span className="text-[11px] text-zinc-600">
+          A preference — clips are never cut mid-thought to fit.
+        </span>
+      </div>
 
       {/* Optional details, collapsed by default */}
       <div>

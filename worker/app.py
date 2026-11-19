@@ -20,6 +20,7 @@ from typing import Any, Callable
 import modal
 
 from prompt import SYSTEM_PROMPT, user_message
+import clipping
 
 
 # Persistent volume for caching source videos across function invocations.
@@ -44,7 +45,7 @@ lite_image = (
         "fastapi[standard]>=0.115.0",
         "supabase>=2.8.0",
     )
-    .add_local_python_source("prompt")
+    .add_local_python_source("prompt", "clipping")
 )
 
 # GPU image for the heavy work — ffmpeg + faster-whisper + Claude.
@@ -91,7 +92,7 @@ heavy_image = (
     .run_commands(
         "python -c 'from faster_whisper import WhisperModel; WhisperModel(\"medium.en\", device=\"cpu\")'"
     )
-    .add_local_python_source("prompt")
+    .add_local_python_source("prompt", "clipping")
 )
 
 secrets = [modal.Secret.from_name("clip-engine")]
@@ -133,6 +134,7 @@ def start_render(payload: dict) -> dict:
         .select("id")
         .eq("project_id", project_id)
         .eq("selected", True)
+        .is_("boundary_flag", "null")
         .in_("render_status", ["pending", "failed"])
         .execute()
     )
@@ -185,6 +187,7 @@ def analyze_project(project_id: str) -> dict:
             "analyze_started_at": _now_iso(),
             "analyze_stage": "fetching",
             "analyze_stage_pct": 0,
+            "error_message": None,
         }).eq("id", project_id).execute()
         print(f"[{project_id}] status -> analyzing")
     except Exception as e:
@@ -226,13 +229,18 @@ def analyze_project(project_id: str) -> dict:
                 "analyze_stage": "transcribing",
                 "analyze_stage_pct": 0,
             }).eq("id", project_id).execute()
-            transcript, segments = _transcribe_full(
+            segments, words = _transcribe_full(
                 source_path,
                 tmpdir,
                 duration_s=duration_secs,
                 on_progress=_on_ts_progress,
             )
-            print(f"[{project_id}] transcript: {len(transcript)} chars · {len(segments)} segments")
+            sentences = clipping.build_sentences(words, segments)
+            transcript = clipping.format_sentences(sentences)
+            print(
+                f"[{project_id}] transcript: {len(words)} words · "
+                f"{len(segments)} segments · {len(sentences)} sentences"
+            )
 
             sb.table("projects").update({
                 "analyze_stage": "reasoning",
@@ -278,13 +286,39 @@ def analyze_project(project_id: str) -> dict:
                 video_description=video_description,
                 video_uploader=video_uploader,
                 video_chapters=video_chapters,
+                length_pref=project.get("clip_length_pref"),
             )
             print(
                 f"[{project_id}] Claude returned {len(clips)} candidates · "
                 f"project_title={project_title!r}"
             )
 
-            _insert_clips(sb, project_id, user_id, clips, segments)
+            clips = clipping.refine_clips(
+                clips, sentences, words, _ask_claude_json,
+                log=lambda m: print(f"[{project_id}] {m}", flush=True),
+            )
+            flagged = sum(1 for c in clips if c.get("boundary_flag"))
+            print(f"[{project_id}] {len(clips)} clips after boundary passes · {flagged} flagged")
+
+            # Fresh client + retry: the clips insert is the one write
+            # that throws away the whole (expensive) analyze run if it
+            # fails, and it has failed with a gateway-level 400
+            # ("Project not specified") that a plain retry clears.
+            # Idempotent: if an earlier attempt committed but its
+            # response was lost (transport error), don't insert twice.
+            insert_started = _now_iso()
+
+            def _insert_once(c) -> None:
+                already = (
+                    c.table("clips").select("id").eq("project_id", project_id)
+                    .gte("created_at", insert_started).limit(1).execute().data
+                )
+                if already:
+                    print(f"[{project_id}] clips already inserted by a previous attempt")
+                    return
+                _insert_clips(c, project_id, user_id, clips, sentences)
+
+            _sb_retry(_insert_once)
 
             update_payload: dict = {
                 "status": "awaiting_selection",
@@ -299,9 +333,9 @@ def analyze_project(project_id: str) -> dict:
                 update_payload["title"] = project_title[:200]
             if poster_data_url:
                 update_payload["thumbnail_url"] = poster_data_url
-            sb.table("projects").update(update_payload).eq(
+            _sb_retry(lambda c: c.table("projects").update(update_payload).eq(
                 "id", project_id
-            ).execute()
+            ).execute())
             print(f"[{project_id}] analyze done")
             return {"project_id": project_id, "clips_count": len(clips)}
 
@@ -309,7 +343,7 @@ def analyze_project(project_id: str) -> dict:
         import traceback
         err = f"{type(e).__name__}: {e}"
         print(f"[{project_id}] analyze FAILED: {err}\n{traceback.format_exc()}")
-        _set_project_status(sb, project_id, "failed", error_message=err)
+        _sb_retry(lambda c: _set_project_status(c, project_id, "failed", error_message=err))
         return {"project_id": project_id, "error": err}
 
 
@@ -341,6 +375,20 @@ def render_clip(clip_id: str) -> dict:
     project = _fetch_project(sb, clip["project_id"])
     print(f"[{clip_id}] render start · project={project['id']}")
 
+    # Clips flagged at analyze time (landed on / over the max length)
+    # don't render until a human retrims them — the retrim clears it.
+    if clip.get("boundary_flag"):
+        msg = (
+            f"Not rendered: clip is flagged ({clip['boundary_flag']}). "
+            "Trim it to where the thought ends, then render."
+        )
+        print(f"[{clip_id}] {msg}")
+        sb.table("clips").update({
+            "render_status": "failed", "error_message": msg,
+        }).eq("id", clip_id).execute()
+        _maybe_finalize_project(sb, project["id"])
+        return {"clip_id": clip_id, "error": msg}
+
     _set_clip_status(sb, clip_id, "rendering")
 
     try:
@@ -350,12 +398,12 @@ def render_clip(clip_id: str) -> dict:
             start_s = float(clip["start_seconds"])
             end_s = float(clip["end_seconds"])
             duration_s = end_s - start_s
-            # Hard cap: anything above this is short-form-out-of-scope
-            # and reliably blows disk / upload on a T4 container.
-            if duration_s > 240:
+            # Same ceiling analyze uses (worker/clipping.py).
+            cap = clipping.MAX_CLIP_SECONDS
+            if duration_s > cap + 1:
                 raise RuntimeError(
-                    f"Clip too long for short-form render: {duration_s:.0f}s. "
-                    f"Cap is 240s. Trim the end in the editor to fit."
+                    f"Clip too long to render: {duration_s:.0f}s. "
+                    f"Cap is {cap:.0f}s. Trim it in the editor to fit."
                 )
 
             source, is_presliced = _get_render_source(
@@ -458,7 +506,49 @@ def _supabase():
             )
         print(f"[env] {name} OK · len={len(val)} · first10={val[:10]!r} · last10={val[-10:]!r}")
 
-    return create_client(url.strip(), key.strip())
+    url = url.strip().rstrip("/")
+    if not re.fullmatch(r"https://[a-z0-9]{20}\.supabase\.co", url):
+        raise RuntimeError(
+            "SUPABASE_URL must look like https://<20-char-ref>.supabase.co "
+            f"(got {len(url)} chars starting {url[:12]!r}). Fix the "
+            "'clip-engine' Modal secret."
+        )
+    return create_client(url, key.strip())
+
+
+def _is_transient_supabase_error(e: Exception) -> bool:
+    """True for errors a retry on a fresh connection can clear.
+
+    PostgREST/Postgres rejections carry a real code (PGRST116, 23503,
+    22P05…) and retrying won't help. Gateway-level failures come back
+    with the bare HTTP status as the code — e.g. the intermittent
+    {'message': 'Bad Request', 'code': '400', 'details': 'Project not
+    specified.'} — or as transport errors."""
+    import httpx
+    from postgrest.exceptions import APIError
+
+    if isinstance(e, (httpx.TransportError, httpx.TimeoutException)):
+        return True
+    if isinstance(e, APIError):
+        code = str(getattr(e, "code", "") or "")
+        return code.isdigit() and len(code) == 3 and (code.startswith("5") or code in ("400", "408", "429"))
+    return False
+
+
+def _sb_retry(fn: Callable[[Any], Any], attempts: int = 4) -> Any:
+    """Run fn(client) with a NEW Supabase client per attempt, retrying
+    transient gateway/transport failures with backoff."""
+    import time
+
+    for i in range(attempts):
+        try:
+            return fn(_supabase())
+        except Exception as e:
+            if i == attempts - 1 or not _is_transient_supabase_error(e):
+                raise
+            wait = 2 ** i
+            print(f"[supabase] transient error ({e!r:.200}); retry {i + 1}/{attempts - 1} in {wait}s", flush=True)
+            time.sleep(wait)
 
 
 def _fetch_project(sb, project_id: str) -> dict:
@@ -1236,11 +1326,12 @@ def _transcribe_full(
     tmpdir: Path,
     duration_s: float | None = None,
     on_progress: Callable[[float], None] | None = None,
-) -> tuple[str, list[dict]]:
+) -> tuple[list[dict], list[dict]]:
     """Whole-video transcript. Returns:
-       - a `[M:SS - M:SS] text` string for Claude to reason over
-       - a list of {start, end, text} segments so callers can slice
-         out the raw transcript for any [t_start, t_end] window.
+       - a list of {start, end, text} whisper segments
+       - a list of {text, start, end} words (word-level timestamps),
+         used to build numbered sentences for Claude and to snap cut
+         points to real pauses.
        If on_progress is given, calls it with a float in [0, 1] each
        time a new whisper segment arrives — used to drive the live
        stage bar during a long transcribe."""
@@ -1260,6 +1351,7 @@ def _transcribe_full(
     segments, info = model.transcribe(
         str(wav),
         beam_size=5,
+        word_timestamps=True,
         vad_filter=True,
         vad_parameters={"min_silence_duration_ms": 500},
     )
@@ -1267,7 +1359,7 @@ def _transcribe_full(
     total_dur = duration_s or float(getattr(info, "duration", 0.0) or 0.0)
 
     seg_list: list[dict] = []
-    lines: list[str] = []
+    words: list[dict] = []
     last_pct_report = -1.0
     for seg in segments:
         text = seg.text.strip()
@@ -1277,7 +1369,10 @@ def _transcribe_full(
                 "end": float(seg.end),
                 "text": text,
             })
-            lines.append(f"[{_fmt_mmss(seg.start)} - {_fmt_mmss(seg.end)}] {text}")
+            for w in (seg.words or []):
+                wt = w.word.strip()
+                if wt:
+                    words.append({"text": wt, "start": float(w.start), "end": float(w.end)})
         if on_progress and total_dur > 0:
             pct = max(0.0, min(1.0, float(seg.end) / total_dur))
             # Throttle: only report on ~2% jumps to avoid DB thrash.
@@ -1292,100 +1387,7 @@ def _transcribe_full(
             on_progress(1.0)
         except Exception:
             pass
-    return "\n".join(lines), seg_list
-
-
-def _slice_raw_transcript(
-    segments: list[dict], start_s: float, end_s: float
-) -> str:
-    """Concatenate whisper segments whose midpoint falls inside
-    [start_s, end_s]. Midpoint is more forgiving than strict overlap:
-    a segment that mostly happens inside the clip counts as inside."""
-    picked = []
-    for s in segments:
-        mid = (s["start"] + s["end"]) / 2
-        if start_s <= mid <= end_s:
-            picked.append(s["text"])
-    return " ".join(picked).strip()
-
-
-def _snap_range_to_segments(
-    segments: list[dict], start_s: float, end_s: float,
-    max_snap: float = 12.0,
-) -> tuple[float, float]:
-    """Snap [start_s, end_s] OUTWARD to natural pause boundaries.
-
-    Start: snap backward to the start of the earliest segment within
-    max_snap. This preserves the opening of the current speaker.
-
-    End: snap forward, giving the speaker room to finish their thought.
-    Window is 12s (was 7s — too narrow for slow talkers / long stories;
-    users were reporting clips cutting mid-sentence). Within that
-    window:
-
-      1. If there's a natural pause boundary (segment followed by
-         >=0.6s silence), use the CLOSEST one — speaker reached a
-         clean stop.
-      2. Else, fall back to the LATEST segment-end in the window.
-         Not the closest — if no natural pause exists we want to
-         extend as far forward as we can inside the window to catch
-         the real end of the thought, not truncate at the first word
-         boundary Claude's end_s happens to be near.
-      3. Else (window has no segment ends at all), use Claude's end."""
-    new_start = start_s
-    best_dist = float("inf")
-    for s in segments:
-        if s["start"] <= start_s and start_s - s["start"] <= max_snap:
-            dist = start_s - s["start"]
-            if dist < best_dist:
-                new_start = s["start"]
-                best_dist = dist
-
-    # Sort by start so we can detect gaps between consecutive
-    # segments.
-    sorted_segs = sorted(segments, key=lambda s: s["start"])
-
-    # Collect candidate segment ends that fall within the snap window
-    # on the FORWARD side of Claude's end_s.
-    gap_candidates: list[tuple[float, float]] = []  # (distance, end)
-    any_candidates: list[tuple[float, float]] = []
-    for i, s in enumerate(sorted_segs):
-        if s["end"] < end_s:
-            continue
-        if s["end"] - end_s > max_snap:
-            continue
-        dist = s["end"] - end_s
-        any_candidates.append((dist, s["end"]))
-        # Is there a real pause after this segment? Last segment is
-        # also "natural" — nothing comes after.
-        natural = False
-        if i + 1 >= len(sorted_segs):
-            natural = True
-        else:
-            next_start = sorted_segs[i + 1]["start"]
-            if next_start - s["end"] >= 0.6:
-                natural = True
-        if natural:
-            gap_candidates.append((dist, s["end"]))
-
-    if gap_candidates:
-        # Natural pause exists — use the CLOSEST one (speaker reached
-        # a clean stop; don't overextend into the next topic).
-        gap_candidates.sort()
-        new_end = gap_candidates[0][1]
-    elif any_candidates:
-        # No natural pause in window — speaker is mid-story. Extend
-        # to the LATEST segment-end so the clip lands on at least a
-        # word boundary further along, giving the thought time to
-        # resolve instead of chopping off at the first segment end.
-        any_candidates.sort(key=lambda t: t[1], reverse=True)
-        new_end = any_candidates[0][1]
-    else:
-        new_end = end_s
-
-    if new_end <= new_start:
-        return start_s, end_s
-    return round(new_start, 2), round(new_end, 2)
+    return seg_list, words
 
 
 def _slice_transcript_segments(
@@ -1443,12 +1445,6 @@ def _transcribe_words(video_path: Path, tmpdir: Path) -> list[dict]:
     return words
 
 
-def _fmt_mmss(seconds: float) -> str:
-    m = int(seconds // 60)
-    s = int(seconds % 60)
-    return f"{m}:{s:02d}"
-
-
 # ─────────────────────────────────────────────────────────────────────
 # Claude
 # ─────────────────────────────────────────────────────────────────────
@@ -1467,6 +1463,25 @@ def _format_speakers(speakers: Any) -> str | None:
     return str(speakers)
 
 
+CLAUDE_MODEL = "claude-sonnet-4-5"
+
+
+def _ask_claude_json(system: str, user: str, max_tokens: int) -> Any:
+    """Small JSON-returning call used by the per-clip boundary and
+    verification passes (worker/clipping.py)."""
+    from anthropic import Anthropic
+
+    client = Anthropic(max_retries=4)
+    msg = client.messages.create(
+        model=CLAUDE_MODEL,
+        max_tokens=max_tokens,
+        system=system,
+        messages=[{"role": "user", "content": user}],
+    )
+    text = "".join(b.text for b in msg.content if b.type == "text")
+    return clipping.parse_json_loose(text)
+
+
 def _call_claude(
     transcript: str,
     speakers_note: str | None,
@@ -1475,14 +1490,15 @@ def _call_claude(
     video_description: str | None = None,
     video_uploader: str | None = None,
     video_chapters: list[dict] | None = None,
+    length_pref: str | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Returns (project_title, clips). project_title may be None if
     Claude returned the older array-only shape."""
     from anthropic import Anthropic
 
-    client = Anthropic()
+    client = Anthropic(max_retries=4)
     msg = client.messages.create(
-        model="claude-sonnet-4-5",
+        model=CLAUDE_MODEL,
         max_tokens=16000,
         system=SYSTEM_PROMPT,
         messages=[
@@ -1496,6 +1512,7 @@ def _call_claude(
                     video_description=video_description,
                     video_uploader=video_uploader,
                     video_chapters=video_chapters,
+                    length_pref=length_pref,
                 ),
             }
         ],
@@ -1580,89 +1597,41 @@ def _insert_clips(
     project_id: str,
     user_id: str,
     clips: list[dict],
-    segments: list[dict],
+    sentences: list[dict],
 ) -> None:
+    """Write refined clips. Boundaries were already decided by sentence
+    id + boundary/verify passes + pause snapping (worker/clipping.py);
+    this only checks fidelity (WARN-only) and builds the rows."""
     rows = []
-    idx = 0
-    for c in clips:
-        raw_start = float(c.get("start_seconds", 0))
-        raw_end = float(c.get("end_seconds", 0))
+    for idx, c in enumerate(clips, start=1):
+        start_s = float(c["start_seconds"])
+        end_s = float(c["end_seconds"])
+        clip_sents = [dict(s) for s in sentences[c["start_id"] : c["end_id"] + 1]]
+        if c.get("opening_text") and clip_sents:
+            # Leading "So/And/But" was cut at the word level.
+            clip_sents[0]["text"] = c["opening_text"]
+            clip_sents[0]["start"] = start_s
+        raw = " ".join(s["text"] for s in clip_sents).strip()
 
-        # ── Boundary snap ─────────────────────────────────────────
-        # Claude picks rounded seconds from coarse (5-15s) whisper
-        # segments; the "real" speech boundary can be a couple
-        # seconds off. Snap outward to the nearest segment boundary
-        # within 3.5s so clips don't start/end mid-word.
-        start_s, end_s = _snap_range_to_segments(segments, raw_start, raw_end)
-
-        # ── Range verification via pull_quote ─────────────────────
-        # If Claude's pull_quote can't be found in ANY window
-        # centered around its stated range, the clip is likely
-        # fabricated or mislabelled. Try widening ±10s to catch
-        # clips that are only slightly off. If it still doesn't
-        # appear anywhere, DROP the clip — better to ship 8 real
-        # clips than 10 that include 2 lies.
         pq = (c.get("pull_quote") or "").strip()
-        raw = _slice_raw_transcript(segments, start_s, end_s)
         if pq and raw:
-            # Looser prefix (first 40 normalized chars) — Claude often
-            # transcribes quotes with small variations.
             pq_key = _normalize_for_match(pq)[:40]
-            raw_key = _normalize_for_match(raw)
-            if pq_key and pq_key not in raw_key:
-                # Widen the search: does it appear within ±30s? On
-                # long podcasts Claude's timestamps drift more than
-                # ±10s and we were dropping legit clips.
-                wider_start = max(0.0, start_s - 30)
-                wider_end = end_s + 30
-                wider = _slice_raw_transcript(segments, wider_start, wider_end)
-                wider_key = _normalize_for_match(wider)
-                if pq_key and pq_key in wider_key:
-                    # Found nearby — realign to the widened range
-                    # then re-snap.
-                    print(
-                        f"[fidelity] realigning clip · pull_quote found in "
-                        f"±30s window · {raw_start:.1f}-{raw_end:.1f} → "
-                        f"{wider_start:.1f}-{wider_end:.1f}",
-                        flush=True,
-                    )
-                    start_s, end_s = _snap_range_to_segments(
-                        segments, wider_start, wider_end
-                    )
-                    raw = _slice_raw_transcript(segments, start_s, end_s)
-                else:
-                    # Nowhere near — Claude hallucinated. Warn but
-                    # keep: user can read caption + pull_quote in
-                    # the UI and skip bad ones. Dropping candidates
-                    # on a 2.5hr podcast nukes 90%+ of real clips.
-                    print(
-                        f"[fidelity] WARN · pull_quote not found in "
-                        f"±30s window. Keeping clip. Quote: {pq[:120]!r}",
-                        flush=True,
-                    )
-
-        # Caption-level quote verification: WARN only. Any clip whose
-        # caption_x contains paraphrased quotes is still a usable
-        # candidate — the user can edit the caption in the editor
-        # before posting. Dropping the clip over caption prose
-        # throws away a good range.
+            if pq_key and pq_key not in _normalize_for_match(raw):
+                print(
+                    f"[fidelity] WARN · pull_quote not inside clip "
+                    f"{start_s:.1f}-{end_s:.1f}: {pq[:120]!r}",
+                    flush=True,
+                )
         caption = (c.get("caption_x") or "").strip()
         if caption:
-            wider = _slice_raw_transcript(
-                segments, max(0.0, start_s - 30), end_s + 30
-            )
-            ok, missing = _verify_caption_against_transcript(caption, wider)
+            ok, missing = _verify_caption_against_transcript(caption, raw)
             if not ok:
                 print(
-                    f"[fidelity] WARN · caption has {len(missing)} "
-                    f"unverified quote(s). Keeping clip. "
-                    f"First: {missing[0][:120]!r}",
+                    f"[fidelity] WARN · caption has {len(missing)} quote(s) "
+                    f"not in clip. First: {missing[0][:120]!r}",
                     flush=True,
                 )
 
-        # Passed → allocate the row.
-        idx += 1
-        segs = _slice_transcript_segments(segments, start_s, end_s)
         rows.append({
             "project_id": project_id,
             "user_id": user_id,
@@ -1675,8 +1644,13 @@ def _insert_clips(
             "pull_quote": c.get("pull_quote") or None,
             "caption_x": c.get("caption_x") or None,
             "transcript_raw": raw or None,
-            "transcript_segments": segs or None,
+            # Sentence-level timings make the candidate preview's live
+            # captions much tighter than 5-15s whisper segments.
+            "transcript_segments": _slice_transcript_segments(clip_sents, start_s, end_s) or None,
             "aspect_ratio": "9:16",
+            "boundary_flag": c.get("boundary_flag"),
+            # Flagged clips are never pre-selected for render.
+            "selected": False,
         })
     if not rows:
         return

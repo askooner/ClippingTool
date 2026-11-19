@@ -2,6 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 
+import {
+  CLIP_LENGTH_PREFS,
+  MAX_CLIP_SECONDS,
+  type ClipLengthPref,
+} from "@/lib/clip-limits";
 import { env } from "@/lib/env";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -12,6 +17,7 @@ export type CreateProjectInput =
       url: string;
       title?: string;
       speakers?: string;
+      clipLength?: ClipLengthPref;
     }
   | {
       kind: "upload";
@@ -21,6 +27,7 @@ export type CreateProjectInput =
       sourceExt: string;
       speakers?: string;
       thumbnailDataUrl?: string; // client-extracted poster frame, data URL
+      clipLength?: ClipLengthPref;
     };
 
 export type CreateProjectResult =
@@ -39,6 +46,7 @@ export async function createProject(
   const speakersJsonb = input.speakers
     ? { raw: input.speakers.trim() }
     : null;
+  const clipLengthPref = normalizeClipLengthPref(input.clipLength);
 
   let projectId: string;
 
@@ -63,6 +71,7 @@ export async function createProject(
         source_ref: url,
         thumbnail_url: meta.thumbnail || null,
         speakers: speakersJsonb,
+        clip_length_pref: clipLengthPref,
         status: "pending",
       })
       .select("id")
@@ -85,6 +94,7 @@ export async function createProject(
       source_ref: sourcePath,
       thumbnail_url: input.thumbnailDataUrl || null,
       speakers: speakersJsonb,
+      clip_length_pref: clipLengthPref,
       status: "pending",
     });
     if (error) return { ok: false, error: error.message };
@@ -93,6 +103,38 @@ export async function createProject(
 
   revalidatePath("/dashboard");
   return { ok: true, projectId };
+}
+
+function normalizeClipLengthPref(v: unknown): ClipLengthPref {
+  return CLIP_LENGTH_PREFS.some((p) => p.value === v)
+    ? (v as ClipLengthPref)
+    : "any";
+}
+
+/**
+ * Set a project's clip length preference. Soft preference for the
+ * clip-selection prompt; takes effect on the next (re-)analyze.
+ */
+export async function updateClipLengthPref(
+  projectId: string,
+  pref: ClipLengthPref,
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+  if (!CLIP_LENGTH_PREFS.some((p) => p.value === pref)) {
+    return { ok: false, error: "Unknown length preference." };
+  }
+  const { error } = await supabase
+    .from("projects")
+    .update({ clip_length_pref: pref })
+    .eq("id", projectId)
+    .eq("user_id", user.id);
+  if (error) return { ok: false, error: error.message };
+  revalidatePath(`/project/${projectId}`);
+  return { ok: true };
 }
 
 /**
@@ -246,6 +288,7 @@ export async function startRender(
     .select("id, style_locked")
     .eq("project_id", projectId)
     .eq("selected", true)
+    .is("boundary_flag", null)
     .in("render_status", ["pending", "failed"]);
 
   if (!toRender || toRender.length === 0) {
@@ -334,7 +377,7 @@ export async function updateClipStyle(
 
 /**
  * Adjust the start/end seconds of a clip that hasn't been rendered
- * yet. Enforces 5-240s duration and start < end.
+ * yet. Enforces 5s–MAX_CLIP_SECONDS duration and start < end.
  */
 /**
  * Bail out of an in-flight render pass. Sets project.status back to
@@ -399,7 +442,9 @@ export async function updateClipRange(
   const s = Math.max(0, Math.round(startSeconds * 10) / 10);
   const e = Math.max(0, Math.round(endSeconds * 10) / 10);
   if (e - s < 5) return { ok: false, error: "Clip must be at least 5s." };
-  if (e - s > 240) return { ok: false, error: "Clip cannot exceed 240s." };
+  if (e - s > MAX_CLIP_SECONDS) {
+    return { ok: false, error: `Clip cannot exceed ${MAX_CLIP_SECONDS}s.` };
+  }
 
   const { data: clip } = await supabase
     .from("clips")
@@ -422,7 +467,8 @@ export async function updateClipRange(
   const admin = createAdminClient();
   const { error } = await admin
     .from("clips")
-    .update({ start_seconds: s, end_seconds: e })
+    // A human retrim is the resolution for a boundary flag.
+    .update({ start_seconds: s, end_seconds: e, boundary_flag: null })
     .eq("id", clipId);
   if (error) return { ok: false, error: error.message };
   return { ok: true };
@@ -433,10 +479,11 @@ export async function toggleClipSelected(
   selected: boolean,
 ): Promise<void> {
   const supabase = await createClient();
-  const { error } = await supabase
-    .from("clips")
-    .update({ selected })
-    .eq("id", clipId);
+  let q = supabase.from("clips").update({ selected }).eq("id", clipId);
+  // Flagged clips (hit the max duration) can't be queued for render
+  // until a retrim clears the flag. Deselecting is always allowed.
+  if (selected) q = q.is("boundary_flag", null);
+  const { error } = await q;
   if (error) throw new Error(error.message);
 }
 
@@ -534,11 +581,17 @@ export async function retryRenderClip(
 
   const { data: clip } = await supabase
     .from("clips")
-    .select("id, project_id, user_id")
+    .select("id, project_id, user_id, boundary_flag")
     .eq("id", clipId)
     .single();
   if (!clip) return { ok: false, error: "Clip not found." };
   if (clip.user_id !== user.id) return { ok: false, error: "Not yours." };
+  if (clip.boundary_flag) {
+    return {
+      ok: false,
+      error: "Clip is flagged (hit the max length). Trim it first.",
+    };
+  }
 
   const admin = createAdminClient();
   await admin

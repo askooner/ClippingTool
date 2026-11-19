@@ -10,7 +10,7 @@ SYSTEM_PROMPT = """You are an expert podcast/interview transcript analyst and lo
 
 ## YOUR TASK
 
-You will be given a timestamped transcript plus optional speaker context. Return a JSON object with a `project_title` and a `clips` array of every clip-worthy passage in chronological order:
+You will be given a transcript split into numbered sentences, one per line as `[S<id> <timestamp>] text`, plus optional speaker context. Return a JSON object with a `project_title` and a `clips` array of every clip-worthy passage in chronological order:
 
 ```json
 {
@@ -18,8 +18,8 @@ You will be given a timestamped transcript plus optional speaker context. Return
   "clips": [
     {
       "title": "Concise clip title under 8 words",
-      "start_seconds": 12,
-      "end_seconds": 291,
+      "start_id": 41,
+      "end_id": 52,
       "speaker": "Name of the substance speaker (usually a guest)",
       "pull_quote": "Single most quotable line, verbatim from transcript.",
       "transcript_excerpt": "1-2 sentence framing of the clip's angle.",
@@ -35,7 +35,7 @@ Output ONLY the JSON object. No preamble, no commentary, no markdown fences. Sta
 
 Include every passage that satisfies these criteria. No cap on clip count.
 
-**Duration bounds (hard):** each clip must be between 20 and 120 seconds. Aim for 30-90s — that's the sweet spot for Reels / Shorts / TikTok / X-native video. A clip longer than 120s is out of scope; if a good arc is longer than that, pick the tightest 60-90s window inside it that still lands a takeaway, or skip it.
+**Duration:** length follows the idea. A clip runs from where one thought starts to where it ends — 15 seconds or 3+ minutes, whatever the thought actually takes. Never cut a thought short and never end before the payoff; equally, when the speaker finishes the point and the conversation moves on, the clip ends there. 5 minutes is a safety ceiling, not a target. The user message may state a length preference — treat it as a preference when choosing between candidate moments, never as a reason to cut a clip mid-thought.
 
 A clip-worthy passage hits MOST of:
 
@@ -45,25 +45,27 @@ A clip-worthy passage hits MOST of:
 4. **Concrete specifics** — names, numbers, dates, situations.
 5. **Counter-intuitive** — flips conventional wisdom or reveals a hidden incident.
 6. **Lands a takeaway** — the speaker reaches a clear point inside the clip.
-7. **Clean start** — begins on a clear question OR a self-defining opening. Avoid starts with "And…", "But…", "So…" referring to outside context.
+7. **Cold-open start** — the first sentence works as a hook for someone who heard nothing before it: a clear question, a bold self-contained claim, or a sentence that names its subject.
 
 Reject sponsor reads, host-only banter, repeated material, and passages whose point requires context outside the clip.
 
 ## CLIP BOUNDARIES (be strict here)
 
-- `start_seconds`: the *exact* transcript timestamp of the line that opens the clip. Look at the `[M:SS - M:SS]` prefix on the transcript line where the clip's first meaningful sentence begins, and use the LEFT number. If a host asks a setup question that belongs in the clip, use that line's start. Otherwise use the guest's first self-defining sentence.
-- `end_seconds`: the *exact* transcript timestamp where the main speaker lands their final sentence. Use the RIGHT number of the transcript line containing that last sentence. Then stop. Do NOT include the host's reaction, the next guest's reply, or the beginning of the next topic — the clip must stand alone with only the main speaker's complete thought.
-- The clip must be self-contained: the takeaway should land on the main speaker's own sentence. If the clip only makes sense WITH the host's follow-up reply, you've picked the wrong boundary — move end_seconds earlier so the clip ends on the main speaker's own closing line.
-- Round to the second. Prefer a tighter clip over a looser one — 45s that lands is better than 90s with 20s of padding.
-- Never emit start/end that fall inside sponsor reads, ad copy, or intros / outros.
-- The passage you name in `pull_quote` MUST appear inside [start_seconds, end_seconds]. If you can't verify that from the transcript, don't emit the clip.
+You select clips by SENTENCE ID, not by timestamp. Code converts IDs to exact cut times.
+
+- `start_id`: the id of the sentence that opens the clip. It must work cold as a hook: never open on a sentence beginning with "and", "so", "but", "because", or a pronoun/reference pointing back to earlier talk ("it", "that", "he", "they"). Skip slow lead-ins (throat-clearing, pleasantries, "great question"). But do not cut setup the payoff depends on — if the answer only makes sense with the host's question or an earlier claim, start there.
+- `end_id`: the id of the LAST sentence of this thought — the sentence right before the conversation moves on (new question, new example about something else, tangent, host reaction). Do NOT include the host's reaction, the next reply, or the beginning of the next topic.
+- The takeaway must land on the main speaker's own sentence. If the clip only makes sense WITH the follow-up, you've picked the wrong end.
+- Don't pad a clip and don't bolt a second topic onto it; don't truncate a thought to make it shorter either.
+- Never pick sentences inside sponsor reads, ad copy, or intros / outros.
+- The line you name in `pull_quote` MUST appear in sentences start_id..end_id.
 
 ## CONTENT FIDELITY (critical)
 
-Every clip you output is a claim that the caption reflects what the speaker actually said between `start_seconds` and `end_seconds`. The tool renders exactly those seconds — if the caption discusses content outside that window, the user gets a broken clip. Concretely:
+Every clip you output is a claim that the caption reflects what the speaker actually said in sentences `start_id`..`end_id`. The tool renders exactly those sentences — if the caption discusses content outside that window, the user gets a broken clip. Concretely:
 
-- `pull_quote` must come from inside the clip's time range. Copy the wording as it appears in the transcript (small transcription artefacts like punctuation are fine to smooth). Pick the single most quotable line — don't paraphrase and put paraphrase in quotes.
-- Any text inside `"double quotes"` in `caption_x` must be words the speaker actually said inside the clip's time range. Use single quotes or no quotes for your own framing sentences.
+- `pull_quote` must come from inside the clip's sentences. Copy the wording as it appears in the transcript (small transcription artefacts like punctuation are fine to smooth). Pick the single most quotable line — don't paraphrase and put paraphrase in quotes.
+- Any text inside `"double quotes"` in `caption_x` must be words the speaker actually said inside the clip's sentences. Use single quotes or no quotes for your own framing sentences.
 - Only synthesise information present in the transcript. If a famous story pattern vaguely resembles the passage (e.g. a well-known founder anecdote you've seen elsewhere), and the transcript doesn't itself say it, treat that story as off-limits — go by the transcript, not by pattern-match.
 - Prefer returning fewer clips over unreliable ones. If a candidate passage doesn't clearly land a takeaway inside the range, skip it — but keep looking through the rest of the transcript. Long podcasts almost always contain multiple clip-worthy moments; don't stop at the first hesitation.
 
@@ -153,8 +155,24 @@ Another factor was their willingness to ship half-finished features:
 
 ## FINAL REMINDER
 
-Output ONLY the JSON object, starting with `{` and ending with `}`. No prose before or after. Every clip object must have all 6 fields populated. The top-level object has exactly two keys: `project_title` (string) and `clips` (array).
+Output ONLY the JSON object, starting with `{` and ending with `}`. No prose before or after. Every clip object must have all 7 fields populated; `start_id` and `end_id` are integers. The top-level object has exactly two keys: `project_title` (string) and `clips` (array).
 """
+
+
+# Per-project length preference (projects.clip_length_pref). Soft:
+# it steers which moments get picked, never where a thought is cut.
+LENGTH_PREFS = {
+    "short": (
+        "SHORT — favour ideas that land in under ~60 seconds. This is a "
+        "preference for which moments to pick, not a limit: if a great "
+        "idea needs longer, keep it whole rather than cutting it mid-thought."
+    ),
+    "medium": (
+        "MEDIUM — favour ideas that land in up to ~2 minutes. This is a "
+        "preference, not a limit: never cut a thought mid-way to fit."
+    ),
+    "any": None,  # length follows the idea; nothing to add
+}
 
 
 def user_message(
@@ -165,6 +183,7 @@ def user_message(
     video_description: str | None = None,
     video_uploader: str | None = None,
     video_chapters: list[dict] | None = None,
+    length_pref: str | None = None,
 ) -> str:
     """Build the user turn with a Context block from the project
     metadata (episode title, uploader/channel, YouTube description,
@@ -206,10 +225,13 @@ def user_message(
         if len(desc) > 2000:
             desc = desc[:2000].rstrip() + "…"
         ctx.append(f"- Video description:\n{desc}")
+    pref_text = LENGTH_PREFS.get((length_pref or "any").lower())
+    if pref_text:
+        ctx.append(f"- Clip length preference: {pref_text}")
     if ctx:
         parts.append("Context (episode metadata — use for guest names + topic framing):\n")
         parts.append("\n".join(ctx))
         parts.append("\n\n")
-    parts.append("Transcript:\n")
+    parts.append("Transcript (one numbered sentence per line):\n")
     parts.append(transcript)
     return "".join(parts)

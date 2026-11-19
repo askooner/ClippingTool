@@ -48,3 +48,10 @@ clip*_words.json
 *.swp
 .idea/
 .vscode/
+
+# ─────────────────────────────────────────────────────────────
+# Supabase CLI local state + local test config
+# ─────────────────────────────────────────────────────────────
+supabase/.temp/
+supabase/supabase/
+test-config.json
