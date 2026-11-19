@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { updateClipRange } from "@/app/actions/projects";
+import { MAX_CLIP_SECONDS } from "@/lib/clip-limits";
 import type { RenderStyle } from "@/components/style-panel";
 
 /**
@@ -95,9 +96,9 @@ export function ClipPreview({
       if (nextStart !== start) s = Math.max(0, e - 5);
       else e = s + 5;
     }
-    if (e - s > 240) {
-      if (nextStart !== start) s = e - 240;
-      else e = s + 240;
+    if (e - s > MAX_CLIP_SECONDS) {
+      if (nextStart !== start) s = e - MAX_CLIP_SECONDS;
+      else e = s + MAX_CLIP_SECONDS;
     }
     setStart(s);
     setEnd(e);

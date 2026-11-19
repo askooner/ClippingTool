@@ -16,6 +16,7 @@ import { ClipPreview } from "@/components/clip-preview";
 import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
 import { PushToTypefullyButton } from "@/components/push-to-typefully";
 import { TrimWidget } from "@/components/trim-widget";
+import { MAX_CLIP_SECONDS } from "@/lib/clip-limits";
 import { VideoPlayer } from "@/components/video-player";
 
 export type BoardClip = {
@@ -681,9 +682,9 @@ function MainPane({
         </div>
         {clip.boundary_flag && !rendered ? (
           <p className="mt-2 rounded-md border border-amber-700/60 bg-amber-950/40 px-2.5 py-1.5 text-xs text-amber-200">
-            {flagLabel(clip.boundary_flag)} — the end was probably chosen
-            by the length cap, not by the thought ending. Trim it to
-            where the point lands to enable rendering.
+            {flagLabel(clip.boundary_flag)}. The end was set by the length
+            cap, not by the thought ending. Trim it to where the point
+            lands to enable rendering.
           </p>
         ) : null}
       </div>
@@ -838,8 +839,9 @@ function MetaChip({ label, mono }: { label: string; mono?: boolean }) {
 }
 
 function flagLabel(flag: string): string {
-  if (flag === "hit_max_duration") return "Flagged: clip hit the max length";
-  if (flag === "over_max_duration") return "Flagged: clip is over the max length";
+  if (flag === "hit_max_duration") {
+    return `Flagged: hit the ${MAX_CLIP_SECONDS / 60}-min max — no clear end found`;
+  }
   return `Flagged: ${flag}`;
 }
 

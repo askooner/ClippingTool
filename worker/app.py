@@ -286,6 +286,7 @@ def analyze_project(project_id: str) -> dict:
                 video_description=video_description,
                 video_uploader=video_uploader,
                 video_chapters=video_chapters,
+                length_pref=project.get("clip_length_pref"),
             )
             print(
                 f"[{project_id}] Claude returned {len(clips)} candidates · "
@@ -397,12 +398,12 @@ def render_clip(clip_id: str) -> dict:
             start_s = float(clip["start_seconds"])
             end_s = float(clip["end_seconds"])
             duration_s = end_s - start_s
-            # Hard cap: anything above this is short-form-out-of-scope
-            # and reliably blows disk / upload on a T4 container.
-            if duration_s > 240:
+            # Same ceiling analyze uses (worker/clipping.py).
+            cap = clipping.MAX_CLIP_SECONDS
+            if duration_s > cap + 1:
                 raise RuntimeError(
-                    f"Clip too long for short-form render: {duration_s:.0f}s. "
-                    f"Cap is 240s. Trim the end in the editor to fit."
+                    f"Clip too long to render: {duration_s:.0f}s. "
+                    f"Cap is {cap:.0f}s. Trim it in the editor to fit."
                 )
 
             source, is_presliced = _get_render_source(
@@ -1489,6 +1490,7 @@ def _call_claude(
     video_description: str | None = None,
     video_uploader: str | None = None,
     video_chapters: list[dict] | None = None,
+    length_pref: str | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Returns (project_title, clips). project_title may be None if
     Claude returned the older array-only shape."""
@@ -1510,6 +1512,7 @@ def _call_claude(
                     video_description=video_description,
                     video_uploader=video_uploader,
                     video_chapters=video_chapters,
+                    length_pref=length_pref,
                 ),
             }
         ],
@@ -1603,9 +1606,12 @@ def _insert_clips(
     for idx, c in enumerate(clips, start=1):
         start_s = float(c["start_seconds"])
         end_s = float(c["end_seconds"])
-        raw = " ".join(
-            s["text"] for s in sentences[c["start_id"] : c["end_id"] + 1]
-        ).strip()
+        clip_sents = [dict(s) for s in sentences[c["start_id"] : c["end_id"] + 1]]
+        if c.get("opening_text") and clip_sents:
+            # Leading "So/And/But" was cut at the word level.
+            clip_sents[0]["text"] = c["opening_text"]
+            clip_sents[0]["start"] = start_s
+        raw = " ".join(s["text"] for s in clip_sents).strip()
 
         pq = (c.get("pull_quote") or "").strip()
         if pq and raw:
@@ -1640,7 +1646,7 @@ def _insert_clips(
             "transcript_raw": raw or None,
             # Sentence-level timings make the candidate preview's live
             # captions much tighter than 5-15s whisper segments.
-            "transcript_segments": _slice_transcript_segments(sentences, start_s, end_s) or None,
+            "transcript_segments": _slice_transcript_segments(clip_sents, start_s, end_s) or None,
             "aspect_ratio": "9:16",
             "boundary_flag": c.get("boundary_flag"),
             # Flagged clips are never pre-selected for render.

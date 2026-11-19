@@ -1,0 +1,13 @@
+{
+  "source_url": "https://www.youtube.com/watch?v=SCBFXL_Sn44",
+  "output_dir": "clips",
+  "clips": [
+    {
+      "id": 1,
+      "title": "test_clip",
+      "start_seconds": 60,
+      "end_seconds": 120,
+      "caption_markdown": "Test caption."
+    }
+  ]
+}

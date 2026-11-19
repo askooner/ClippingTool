@@ -35,7 +35,7 @@ Output ONLY the JSON object. No preamble, no commentary, no markdown fences. Sta
 
 Include every passage that satisfies these criteria. No cap on clip count.
 
-**Duration:** a clip is as long as ONE idea — no longer. 10-40 seconds is normal. Go past 60s only for a single continuous story whose payoff needs the setup. 120s is an absolute ceiling, not a target: a clip that runs to the ceiling almost always contains a second topic. When the speaker finishes the point and the conversation moves on, the clip ends — even if that's after 12 seconds.
+**Duration:** length follows the idea. A clip runs from where one thought starts to where it ends — 15 seconds or 3+ minutes, whatever the thought actually takes. Never cut a thought short and never end before the payoff; equally, when the speaker finishes the point and the conversation moves on, the clip ends there. 5 minutes is a safety ceiling, not a target. The user message may state a length preference — treat it as a preference when choosing between candidate moments, never as a reason to cut a clip mid-thought.
 
 A clip-worthy passage hits MOST of:
 
@@ -45,7 +45,7 @@ A clip-worthy passage hits MOST of:
 4. **Concrete specifics** — names, numbers, dates, situations.
 5. **Counter-intuitive** — flips conventional wisdom or reveals a hidden incident.
 6. **Lands a takeaway** — the speaker reaches a clear point inside the clip.
-7. **Clean start** — begins on a clear question OR a self-defining opening. Avoid starts with "And…", "But…", "So…" referring to outside context.
+7. **Cold-open start** — the first sentence works as a hook for someone who heard nothing before it: a clear question, a bold self-contained claim, or a sentence that names its subject.
 
 Reject sponsor reads, host-only banter, repeated material, and passages whose point requires context outside the clip.
 
@@ -53,10 +53,10 @@ Reject sponsor reads, host-only banter, repeated material, and passages whose po
 
 You select clips by SENTENCE ID, not by timestamp. Code converts IDs to exact cut times.
 
-- `start_id`: the id of the sentence that opens the clip. If a host asks a setup question the answer depends on, start on that question. Otherwise start on the guest's first self-defining sentence.
+- `start_id`: the id of the sentence that opens the clip. It must work cold as a hook: never open on a sentence beginning with "and", "so", "but", "because", or a pronoun/reference pointing back to earlier talk ("it", "that", "he", "they"). Skip slow lead-ins (throat-clearing, pleasantries, "great question"). But do not cut setup the payoff depends on — if the answer only makes sense with the host's question or an earlier claim, start there.
 - `end_id`: the id of the LAST sentence of this thought — the sentence right before the conversation moves on (new question, new example about something else, tangent, host reaction). Do NOT include the host's reaction, the next reply, or the beginning of the next topic.
 - The takeaway must land on the main speaker's own sentence. If the clip only makes sense WITH the follow-up, you've picked the wrong end.
-- Prefer a tighter clip over a looser one — 20s that lands beats 90s with a second topic bolted on. Never pad a clip to make it longer.
+- Don't pad a clip and don't bolt a second topic onto it; don't truncate a thought to make it shorter either.
 - Never pick sentences inside sponsor reads, ad copy, or intros / outros.
 - The line you name in `pull_quote` MUST appear in sentences start_id..end_id.
 
@@ -159,6 +159,22 @@ Output ONLY the JSON object, starting with `{` and ending with `}`. No prose bef
 """
 
 
+# Per-project length preference (projects.clip_length_pref). Soft:
+# it steers which moments get picked, never where a thought is cut.
+LENGTH_PREFS = {
+    "short": (
+        "SHORT — favour ideas that land in under ~60 seconds. This is a "
+        "preference for which moments to pick, not a limit: if a great "
+        "idea needs longer, keep it whole rather than cutting it mid-thought."
+    ),
+    "medium": (
+        "MEDIUM — favour ideas that land in up to ~2 minutes. This is a "
+        "preference, not a limit: never cut a thought mid-way to fit."
+    ),
+    "any": None,  # length follows the idea; nothing to add
+}
+
+
 def user_message(
     transcript: str,
     speakers_note: str | None,
@@ -167,6 +183,7 @@ def user_message(
     video_description: str | None = None,
     video_uploader: str | None = None,
     video_chapters: list[dict] | None = None,
+    length_pref: str | None = None,
 ) -> str:
     """Build the user turn with a Context block from the project
     metadata (episode title, uploader/channel, YouTube description,
@@ -208,6 +225,9 @@ def user_message(
         if len(desc) > 2000:
             desc = desc[:2000].rstrip() + "…"
         ctx.append(f"- Video description:\n{desc}")
+    pref_text = LENGTH_PREFS.get((length_pref or "any").lower())
+    if pref_text:
+        ctx.append(f"- Clip length preference: {pref_text}")
     if ctx:
         parts.append("Context (episode metadata — use for guest names + topic framing):\n")
         parts.append("\n".join(ctx))
