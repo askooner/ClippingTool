@@ -1497,10 +1497,18 @@ def _call_claude(
     from anthropic import Anthropic
 
     client = Anthropic(max_retries=4)
-    msg = client.messages.create(
+    # Forced tool call instead of free-text JSON: the API hands back
+    # tool input already parsed, so a raw `"` inside caption_x can't
+    # break the JSON. (The old text path fell back to json_repair,
+    # which silently cut every caption off at its first quote.)
+    # Streamed because a long podcast's clips can run past what a
+    # non-streaming request allows before the HTTP timeout.
+    with client.messages.stream(
         model=CLAUDE_MODEL,
-        max_tokens=16000,
+        max_tokens=64000,
         system=SYSTEM_PROMPT,
+        tools=[CLIPS_TOOL],
+        tool_choice={"type": "tool", "name": CLIPS_TOOL["name"]},
         messages=[
             {
                 "role": "user",
@@ -1516,80 +1524,73 @@ def _call_claude(
                 ),
             }
         ],
+    ) as stream:
+        msg = stream.get_final_message()
+
+    print(
+        f"[claude] stop_reason={msg.stop_reason} "
+        f"output_tokens={msg.usage.output_tokens}",
+        flush=True,
     )
-
-    text = "".join(block.text for block in msg.content if block.type == "text").strip()
-    return _parse_clip_json(text)
-
-
-def _parse_clip_json(raw: str) -> tuple[str | None, list[dict]]:
-    """Parse Claude's clip JSON. Tries strict json.loads first, then
-    falls back to json_repair for the common failure mode: unescaped
-    double-quotes inside string values (which happens when Claude
-    writes pull-quotes or caption_x content with raw " in the speech
-    being quoted). Finally falls back to the legacy bare-array
-    shape for backwards compatibility."""
-    raw = re.sub(r"^```(?:json)?\s*", "", raw)
-    raw = re.sub(r"\s*```$", "", raw)
-
-    def _try_object(slice_raw: str) -> tuple[str | None, list[dict]] | None:
-        parsed: dict | None = None
-        try:
-            parsed = json.loads(slice_raw)
-        except json.JSONDecodeError as strict_err:
-            # Repair pass: json_repair handles unescaped quotes,
-            # trailing commas, missing commas between fields, and a
-            # few other LLM-common mistakes. Installed in heavy_image.
-            try:
-                import json_repair
-                repaired = json_repair.loads(slice_raw)
-                if isinstance(repaired, dict):
-                    parsed = repaired
-                    print(
-                        f"[parse] strict JSON failed ({strict_err}); "
-                        f"json_repair rescued",
-                        flush=True,
-                    )
-            except Exception as repair_err:
-                print(
-                    f"[parse] json_repair also failed: {repair_err}",
-                    flush=True,
-                )
-        if parsed is None:
-            return None
-        if isinstance(parsed, dict) and isinstance(parsed.get("clips"), list):
-            title = parsed.get("project_title")
-            if isinstance(title, str):
-                title = title.strip() or None
-            else:
-                title = None
-            return title, parsed["clips"]
-        return None
-
-    # Prefer the new object shape { project_title, clips: [...] }
-    obj_start = raw.find("{")
-    obj_end = raw.rfind("}")
-    if obj_start != -1 and obj_end > obj_start:
-        result = _try_object(raw[obj_start : obj_end + 1])
-        if result is not None:
-            return result
-
-    # Legacy: Claude returned a bare array.
-    start = raw.find("[")
-    end = raw.rfind("]")
-    if start == -1 or end == -1 or end <= start:
+    # A cut-off tool call carries partial input — fail loudly rather
+    # than store half the clips / half a caption.
+    if msg.stop_reason == "max_tokens":
         raise RuntimeError(
-            f"Claude did not return valid JSON. Got: {raw[:400]}"
+            f"Claude hit max_tokens ({msg.usage.output_tokens} output tokens) "
+            "before finishing the clip list."
         )
-    array_slice = raw[start : end + 1]
-    try:
-        clips = json.loads(array_slice)
-    except json.JSONDecodeError:
-        import json_repair
-        clips = json_repair.loads(array_slice)
+    call = next((b for b in msg.content if b.type == "tool_use"), None)
+    if call is None:
+        raise RuntimeError(
+            f"Claude didn't call {CLIPS_TOOL['name']} (stop_reason={msg.stop_reason})."
+        )
+    data = call.input if isinstance(call.input, dict) else {}
+    clips = data.get("clips")
     if not isinstance(clips, list):
-        raise RuntimeError("Parsed JSON is not an array")
-    return None, clips
+        raise RuntimeError(f"Tool input has no clips array: {str(data)[:400]}")
+    title = data.get("project_title")
+    title = title.strip() or None if isinstance(title, str) else None
+    return title, clips
+
+
+# Mirrors the JSON shape SYSTEM_PROMPT describes; Claude fills it as
+# tool input so the API (not us) guarantees well-formed JSON.
+CLIPS_TOOL = {
+    "name": "submit_clips",
+    "description": (
+        "Submit the episode title and every clip-worthy passage, in "
+        "chronological order, following the system prompt's rules."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "project_title": {"type": "string"},
+            "clips": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "start_id": {"type": "integer"},
+                        "end_id": {"type": "integer"},
+                        "speaker": {"type": "string"},
+                        "pull_quote": {"type": "string"},
+                        "transcript_excerpt": {"type": "string"},
+                        "caption_x": {
+                            "type": "string",
+                            "description": "Full long-form X post, 350-500 words.",
+                        },
+                    },
+                    "required": [
+                        "title", "start_id", "end_id", "speaker",
+                        "pull_quote", "transcript_excerpt", "caption_x",
+                    ],
+                },
+            },
+        },
+        "required": ["project_title", "clips"],
+    },
+}
 
 
 def _insert_clips(

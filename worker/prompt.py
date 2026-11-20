@@ -10,7 +10,7 @@ SYSTEM_PROMPT = """You are an expert podcast/interview transcript analyst and lo
 
 ## YOUR TASK
 
-You will be given a transcript split into numbered sentences, one per line as `[S<id> <timestamp>] text`, plus optional speaker context. Return a JSON object with a `project_title` and a `clips` array of every clip-worthy passage in chronological order:
+You will be given a transcript split into numbered sentences, one per line as `[S<id> <timestamp>] text`, plus optional speaker context. Submit your answer by calling the `submit_clips` tool with a `project_title` and a `clips` array of every clip-worthy passage in chronological order:
 
 ```json
 {
@@ -29,7 +29,7 @@ You will be given a transcript split into numbered sentences, one per line as `[
 }
 ```
 
-Output ONLY the JSON object. No preamble, no commentary, no markdown fences. Start with `{` and end with `}`.
+Put everything in the `submit_clips` call; write it in this shape.
 
 ## CLIP RUBRIC
 
@@ -155,7 +155,7 @@ Another factor was their willingness to ship half-finished features:
 
 ## FINAL REMINDER
 
-Output ONLY the JSON object, starting with `{` and ending with `}`. No prose before or after. Every clip object must have all 7 fields populated; `start_id` and `end_id` are integers. The top-level object has exactly two keys: `project_title` (string) and `clips` (array).
+Submit everything through one `submit_clips` call. Every clip object must have all 7 fields populated; `start_id` and `end_id` are integers. The tool input has exactly two keys: `project_title` (string) and `clips` (array).
 """
 
 
