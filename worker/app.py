@@ -229,7 +229,8 @@ def analyze_project(project_id: str) -> dict:
                 "analyze_stage": "transcribing",
                 "analyze_stage_pct": 0,
             }).eq("id", project_id).execute()
-            segments, words = _transcribe_full(
+            segments, words = _transcribe_full_cached(
+                project_id,
                 source_path,
                 tmpdir,
                 duration_s=duration_secs,
@@ -1321,6 +1322,41 @@ def _extract_poster_data_url(
 # Whisper
 # ─────────────────────────────────────────────────────────────────────
 
+def _transcribe_full_cached(
+    project_id: str,
+    source: Path,
+    tmpdir: Path,
+    duration_s: float | None = None,
+    on_progress: Callable[[float], None] | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """_transcribe_full, cached on the Volume per project. The source
+    (and so the transcript) never changes for a project, so a retry or
+    Re-analyze after a downstream failure skips the whisper pass."""
+    cache_path = Path(CACHE_MOUNT) / "transcripts" / f"{project_id}.json"
+    try:
+        if cache_path.exists():
+            cached = json.loads(cache_path.read_text())
+            if cached.get("words"):
+                print(f"[cache] TRANSCRIPT HIT · {len(cached['words'])} words", flush=True)
+                if on_progress:
+                    on_progress(1.0)
+                return cached["segments"], cached["words"]
+    except Exception as e:
+        print(f"[cache] transcript read failed (non-fatal): {e}", flush=True)
+
+    segments, words = _transcribe_full(
+        source, tmpdir, duration_s=duration_s, on_progress=on_progress,
+    )
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps({"segments": segments, "words": words}))
+        source_cache.commit()
+        print("[cache] TRANSCRIPT SAVED", flush=True)
+    except Exception as e:
+        print(f"[cache] transcript save failed (non-fatal): {e}", flush=True)
+    return segments, words
+
+
 def _transcribe_full(
     source: Path,
     tmpdir: Path,
@@ -1545,12 +1581,26 @@ def _call_claude(
             f"Claude didn't call {CLIPS_TOOL['name']} (stop_reason={msg.stop_reason})."
         )
     data = call.input if isinstance(call.input, dict) else {}
-    clips = data.get("clips")
-    if not isinstance(clips, list):
+    # Without strict tool use, Claude sometimes sends a big nested array
+    # as a JSON-encoded *string*. Decode it strictly — never json_repair,
+    # which truncates at stray quotes (the bug this path exists to fix).
+    clips = _decode_if_str(data.get("clips"))
+    if isinstance(clips, list):
+        clips = [_decode_if_str(c) for c in clips]
+    if not isinstance(clips, list) or not all(isinstance(c, dict) for c in clips):
         raise RuntimeError(f"Tool input has no clips array: {str(data)[:400]}")
     title = data.get("project_title")
     title = title.strip() or None if isinstance(title, str) else None
     return title, clips
+
+
+def _decode_if_str(v: Any) -> Any:
+    if not isinstance(v, str):
+        return v
+    try:
+        return json.loads(v)
+    except json.JSONDecodeError:
+        return v
 
 
 # Mirrors the JSON shape SYSTEM_PROMPT describes; Claude fills it as
