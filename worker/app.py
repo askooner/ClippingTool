@@ -1611,6 +1611,10 @@ CLIPS_TOOL = {
         "Submit the episode title and every clip-worthy passage, in "
         "chronological order, following the system prompt's rules."
     ),
+    # strict: the API enforces this schema, so clips always arrives as
+    # a real array (without it Sonnet 4.5 often sent the whole array as
+    # one JSON-encoded string, with unescaped quotes from captions).
+    "strict": True,
     "input_schema": {
         "type": "object",
         "properties": {
@@ -1635,10 +1639,12 @@ CLIPS_TOOL = {
                         "title", "start_id", "end_id", "speaker",
                         "pull_quote", "transcript_excerpt", "caption_x",
                     ],
+                    "additionalProperties": False,
                 },
             },
         },
         "required": ["project_title", "clips"],
+        "additionalProperties": False,
     },
 }
 
