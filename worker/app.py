@@ -287,6 +287,7 @@ def analyze_project(project_id: str) -> dict:
                 video_uploader=video_uploader,
                 video_chapters=video_chapters,
                 length_pref=project.get("clip_length_pref"),
+                stash_key=project_id,
             )
             print(
                 f"[{project_id}] Claude returned {len(clips)} candidates · "
@@ -1529,10 +1530,26 @@ def _call_claude(
     video_uploader: str | None = None,
     video_chapters: list[dict] | None = None,
     length_pref: str | None = None,
+    stash_key: str | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Returns (project_title, clips). project_title may be None if
-    Claude returned the older array-only shape."""
+    Claude returned the older array-only shape.
+
+    stash_key: if parsing a response fails, the raw tool input is saved
+    to the Volume under this key, and the next analyze retries parsing
+    it before paying for a new Claude call."""
     from anthropic import Anthropic
+
+    stash = Path(f"/cache/claude_failed/{stash_key}.json") if stash_key else None
+    if stash and stash.exists():
+        try:
+            out = _parse_clips_input(json.loads(stash.read_text()))
+            print(f"[claude] recovered previous unparsed response from stash", flush=True)
+            stash.unlink()
+            source_cache.commit()
+            return out
+        except Exception as e:
+            print(f"[claude] stash still unparseable ({e}); calling Claude", flush=True)
 
     client = Anthropic(max_retries=4)
     # Forced tool call instead of free-text JSON: the API hands back
@@ -1583,26 +1600,61 @@ def _call_claude(
             f"Claude didn't call {CLIPS_TOOL['name']} (stop_reason={msg.stop_reason})."
         )
     data = call.input if isinstance(call.input, dict) else {}
-    # Without strict tool use, Claude sometimes sends a big nested array
-    # as a JSON-encoded *string*. Decode it strictly — never json_repair,
-    # which truncates at stray quotes (the bug this path exists to fix).
+    try:
+        return _parse_clips_input(data)
+    except Exception:
+        if stash:
+            stash.parent.mkdir(parents=True, exist_ok=True)
+            stash.write_text(json.dumps(data))
+            source_cache.commit()
+            print(f"[claude] saved unparsed response to {stash}", flush=True)
+        raise
+
+
+def _parse_clips_input(data: dict) -> tuple[str | None, list[dict]]:
+    # Even with strict tool use, Sonnet 4.5 sometimes sends the big
+    # nested clips array as a JSON-encoded *string*. Decode it leniently
+    # (see _decode_if_str) and validate every clip's shape.
     clips = _decode_if_str(data.get("clips"))
+    if isinstance(clips, dict) and isinstance(clips.get("clips"), list):
+        clips = clips["clips"]
     if isinstance(clips, list):
         clips = [_decode_if_str(c) for c in clips]
     if not isinstance(clips, list) or not all(isinstance(c, dict) for c in clips):
-        raise RuntimeError(f"Tool input has no clips array: {str(data)[:400]}")
+        err = getattr(_decode_if_str, "last_error", None)
+        raise RuntimeError(
+            f"Tool input has no clips array (decode error: {err}): {str(data)[:300]}"
+        )
+    for c in clips:
+        for k in ("start_id", "end_id"):
+            if isinstance(c.get(k), str) and c[k].strip().lstrip("S").isdigit():
+                c[k] = int(c[k].strip().lstrip("S"))
     title = data.get("project_title")
     title = title.strip() or None if isinstance(title, str) else None
     return title, clips
 
 
 def _decode_if_str(v: Any) -> Any:
+    """Decode a JSON-encoded string, tolerating what the model actually
+    emits: raw newlines/tabs inside strings (strict=False), JS-style \\'
+    escapes, and trailing junk after the array. Never json_repair — it
+    silently truncates captions at stray quotes."""
     if not isinstance(v, str):
         return v
-    try:
-        return json.loads(v)
-    except json.JSONDecodeError:
+    t = v.strip()
+    if not t or t[0] not in "[{":
         return v
+    dec = json.JSONDecoder(strict=False)
+    last = None
+    for cand in (t, t.replace("\\'", "'")):
+        try:
+            obj, _end = dec.raw_decode(cand)
+            return obj
+        except json.JSONDecodeError as e:
+            last = f"{e.msg} at char {e.pos}: {cand[max(0, e.pos - 60):e.pos + 60]!r}"
+    _decode_if_str.last_error = last
+    print(f"[claude] could not decode string field: {last}", flush=True)
+    return v
 
 
 # Mirrors the JSON shape SYSTEM_PROMPT describes; Claude fills it as
