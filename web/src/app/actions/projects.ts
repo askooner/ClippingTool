@@ -288,7 +288,6 @@ export async function startRender(
     .select("id, style_locked")
     .eq("project_id", projectId)
     .eq("selected", true)
-    .is("boundary_flag", null)
     .in("render_status", ["pending", "failed"]);
 
   if (!toRender || toRender.length === 0) {
@@ -479,11 +478,12 @@ export async function toggleClipSelected(
   selected: boolean,
 ): Promise<void> {
   const supabase = await createClient();
-  let q = supabase.from("clips").update({ selected }).eq("id", clipId);
-  // Flagged clips (hit the max duration) can't be queued for render
-  // until a retrim clears the flag. Deselecting is always allowed.
-  if (selected) q = q.is("boundary_flag", null);
-  const { error } = await q;
+  // Flagged clips (hit the max duration) are a warning, not a block —
+  // the user can watch it and choose to render it anyway.
+  const { error } = await supabase
+    .from("clips")
+    .update({ selected })
+    .eq("id", clipId);
   if (error) throw new Error(error.message);
 }
 
@@ -581,17 +581,11 @@ export async function retryRenderClip(
 
   const { data: clip } = await supabase
     .from("clips")
-    .select("id, project_id, user_id, boundary_flag")
+    .select("id, project_id, user_id")
     .eq("id", clipId)
     .single();
   if (!clip) return { ok: false, error: "Clip not found." };
   if (clip.user_id !== user.id) return { ok: false, error: "Not yours." };
-  if (clip.boundary_flag) {
-    return {
-      ok: false,
-      error: "Clip is flagged (hit the max length). Trim it first.",
-    };
-  }
 
   const admin = createAdminClient();
   await admin

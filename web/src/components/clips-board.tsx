@@ -155,7 +155,6 @@ export function ClipsBoard({
   ).length;
 
   function toggle(clipId: string, next: boolean) {
-    if (next && clips.find((c) => c.id === clipId)?.boundary_flag) return;
     setClips((prev) =>
       prev.map((c) => (c.id === clipId ? { ...c, selected: next } : c)),
     );
@@ -444,12 +443,12 @@ function MobileRail({
                   type="checkbox"
                   checked={c.selected}
                   onChange={(e) => onToggle(c.id, e.target.checked)}
-                  disabled={disabled || isDone || !!c.boundary_flag}
+                  disabled={disabled || isDone}
                   title={
                     isDone
                       ? "Already rendered"
                       : c.boundary_flag
-                        ? flagLabel(c.boundary_flag)
+                        ? `${flagLabel(c.boundary_flag)} — you can still render it`
                         : "Include in render"
                   }
                   className="mt-1 h-4 w-4 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
@@ -511,12 +510,12 @@ function RailRow({
         type="checkbox"
         checked={clip.selected}
         onChange={(e) => onToggle(e.target.checked)}
-        disabled={disabled || status === "done" || !!clip.boundary_flag}
+        disabled={disabled || status === "done"}
         title={
           status === "done"
             ? "Already rendered"
             : clip.boundary_flag
-              ? flagLabel(clip.boundary_flag)
+              ? `${flagLabel(clip.boundary_flag)} — you can still render it`
               : "Include in render"
         }
         className="mt-1 h-3.5 w-3.5 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-30"
@@ -682,9 +681,9 @@ function MainPane({
         </div>
         {clip.boundary_flag && !rendered ? (
           <p className="mt-2 rounded-md border border-amber-700/60 bg-amber-950/40 px-2.5 py-1.5 text-xs text-amber-200">
-            {flagLabel(clip.boundary_flag)}. The end was set by the length
-            cap, not by the thought ending. Trim it to where the point
-            lands to enable rendering.
+            {flagLabel(clip.boundary_flag)}. The end may have been set by
+            the length cap rather than the thought ending. Watch the end
+            and trim if it cuts off — or render it as is.
           </p>
         ) : null}
       </div>
@@ -706,7 +705,7 @@ function MainPane({
         <IncludeToggle
           selected={clip.selected}
           onToggle={onToggle}
-          disabled={disabled || !!clip.boundary_flag}
+          disabled={disabled}
         />
       )}
     </header>

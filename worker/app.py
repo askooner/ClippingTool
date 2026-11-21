@@ -134,7 +134,6 @@ def start_render(payload: dict) -> dict:
         .select("id")
         .eq("project_id", project_id)
         .eq("selected", True)
-        .is_("boundary_flag", "null")
         .in_("render_status", ["pending", "failed"])
         .execute()
     )
@@ -376,19 +375,8 @@ def render_clip(clip_id: str) -> dict:
     project = _fetch_project(sb, clip["project_id"])
     print(f"[{clip_id}] render start · project={project['id']}")
 
-    # Clips flagged at analyze time (landed on / over the max length)
-    # don't render until a human retrims them — the retrim clears it.
-    if clip.get("boundary_flag"):
-        msg = (
-            f"Not rendered: clip is flagged ({clip['boundary_flag']}). "
-            "Trim it to where the thought ends, then render."
-        )
-        print(f"[{clip_id}] {msg}")
-        sb.table("clips").update({
-            "render_status": "failed", "error_message": msg,
-        }).eq("id", clip_id).execute()
-        _maybe_finalize_project(sb, project["id"])
-        return {"clip_id": clip_id, "error": msg}
+    # boundary_flag (hit the max length) is a UI warning only: the user
+    # has watched the clip and chose to render it, so render it.
 
     _set_clip_status(sb, clip_id, "rendering")
 
@@ -446,7 +434,15 @@ def render_clip(clip_id: str) -> dict:
             print(f"[{clip_id}] captions burned")
 
             # 6. Upload to clips bucket (TUS resumable for large files)
-            storage_path = f"{project['user_id']}/{project['id']}/{clip_id}.mp4"
+            # Fresh object name per render: re-rendering onto the same
+            # path (e.g. 9:16 -> 16:9) hit TUS "409 resource already
+            # exists" even with X-Upsert. The row points at the newest
+            # file; the previous one is removed below.
+            import time
+            prev_path = clip.get("clip_storage_path")
+            storage_path = (
+                f"{project['user_id']}/{project['id']}/{clip_id}-{int(time.time())}.mp4"
+            )
             _upload_supabase(sb, "clips", storage_path, final, "video/mp4")
             print(f"[{clip_id}] uploaded to {storage_path}")
 
@@ -456,6 +452,12 @@ def render_clip(clip_id: str) -> dict:
                 "clip_storage_path": storage_path,
                 "clip_expires_at": None,  # keep forever for now
             }).eq("id", clip_id).execute()
+            if prev_path and prev_path != storage_path:
+                try:
+                    sb.storage.from_("clips").remove([prev_path])
+                    print(f"[{clip_id}] removed previous render {prev_path}")
+                except Exception as e:
+                    print(f"[{clip_id}] old render cleanup failed (non-fatal): {e}")
 
             _maybe_finalize_project(sb, project["id"])
             print(f"[{clip_id}] render done")
