@@ -125,7 +125,7 @@ export function IncomingBoard({
         </div>
       </div>
 
-      <ul className="flex flex-col gap-3">
+      <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {episodes.map((ep) => (
           <EpisodeCard
             key={ep.id}
@@ -153,86 +153,86 @@ function EpisodeCard({
 }) {
   const isAnalyzing = episode.status === "analyzing";
   return (
-    <li className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
-      <div className="grid grid-cols-[auto_1fr] gap-4 p-3 sm:p-4">
-        <div className="relative aspect-video w-32 flex-shrink-0 overflow-hidden rounded-md bg-zinc-900 sm:w-44">
-          {episode.thumbnail_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={episode.thumbnail_url}
-              alt=""
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center text-[10px] text-zinc-600">
-              no thumbnail
-            </div>
-          )}
+    <li className="group flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 transition hover:-translate-y-0.5 hover:border-zinc-600 hover:shadow-[0_8px_32px_rgba(0,0,0,0.4)]">
+      <a
+        href={episode.source_url}
+        target="_blank"
+        rel="noreferrer"
+        className="relative block aspect-[16/9] w-full overflow-hidden bg-black"
+      >
+        {episode.thumbnail_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={episode.thumbnail_url}
+            alt=""
+            loading="lazy"
+            className="absolute inset-0 h-full w-full object-cover transition group-hover:scale-[1.02]"
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center text-xs text-zinc-600">
+            no thumbnail
+          </div>
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
+        {isAnalyzing ? (
+          <span className="absolute right-3 top-3 rounded-full border border-indigo-400 bg-indigo-500/90 px-2.5 py-1 text-[11px] font-medium text-white shadow-sm backdrop-blur">
+            Analyzing
+          </span>
+        ) : null}
+        {episode.feed_title ? (
+          <span className="absolute bottom-3 left-3 max-w-[70%] truncate rounded border border-white/20 bg-black/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/80 backdrop-blur">
+            {episode.feed_title}
+          </span>
+        ) : null}
+      </a>
+
+      <div className="flex flex-1 flex-col gap-2 p-4">
+        <h3 className="line-clamp-2 text-base font-semibold leading-tight text-white">
+          {episode.title ?? "(no title)"}
+        </h3>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500">
+          {episode.published_at ? (
+            <span>{formatRelative(episode.published_at)}</span>
+          ) : null}
+          {episode.published_at ? <span aria-hidden>·</span> : null}
+          <a
+            href={episode.source_url}
+            target="_blank"
+            rel="noreferrer"
+            className="hover:text-zinc-300"
+          >
+            open on YouTube ↗
+          </a>
         </div>
 
-        <div className="min-w-0 flex flex-col gap-2">
-          <div className="min-w-0">
-            <div className="flex items-start justify-between gap-3">
-              <h3 className="min-w-0 text-sm font-semibold leading-snug text-white sm:text-base">
-                {episode.title ?? "(no title)"}
-              </h3>
-              {isAnalyzing ? (
-                <span className="flex-shrink-0 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
-                  analyzing
-                </span>
-              ) : null}
-            </div>
-            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-zinc-500">
-              {episode.feed_title ? <span>{episode.feed_title}</span> : null}
-              {episode.published_at ? (
-                <span>{formatRelative(episode.published_at)}</span>
-              ) : null}
-              <a
-                href={episode.source_url}
-                target="_blank"
-                rel="noreferrer"
-                className="hover:text-zinc-300"
+        <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
+          {isAnalyzing && episode.project_id ? (
+            <Link
+              href={`/project/${episode.project_id}`}
+              className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400"
+            >
+              Open project →
+            </Link>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onAnalyze}
+                disabled={busy}
+                className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
               >
-                open on youtube ↗
-              </a>
-            </div>
-          </div>
-
-          {episode.description ? (
-            <p className="line-clamp-2 text-xs leading-relaxed text-zinc-400">
-              {episode.description}
-            </p>
-          ) : null}
-
-          <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
-            {isAnalyzing && episode.project_id ? (
-              <Link
-                href={`/project/${episode.project_id}`}
-                className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400"
+                {busy ? "Kicking…" : "Analyze"}
+              </button>
+              <button
+                type="button"
+                onClick={onSkip}
+                disabled={busy}
+                className="rounded-md border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:border-zinc-600 hover:text-white disabled:opacity-50"
               >
-                Open project →
-              </Link>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={onAnalyze}
-                  disabled={busy}
-                  className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
-                >
-                  {busy ? "Kicking…" : "Analyze"}
-                </button>
-                <button
-                  type="button"
-                  onClick={onSkip}
-                  disabled={busy}
-                  className="rounded-md border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:border-zinc-600 hover:text-white disabled:opacity-50"
-                >
-                  Skip
-                </button>
-              </>
-            )}
-          </div>
+                Skip
+              </button>
+            </>
+          )}
         </div>
       </div>
     </li>

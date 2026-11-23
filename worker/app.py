@@ -44,8 +44,9 @@ lite_image = (
     .pip_install(
         "fastapi[standard]>=0.115.0",
         "supabase>=2.8.0",
+        "anthropic>=0.75.0",
     )
-    .add_local_python_source("prompt", "clipping")
+    .add_local_python_source("prompt", "clipping", "caption_prompt")
 )
 
 # GPU image for the heavy work — ffmpeg + faster-whisper + Claude.
@@ -81,7 +82,7 @@ heavy_image = (
         # available here, so this pin has to stay at the latest
         # stable that actually exists on the mirror.
         "yt-dlp>=2026.8.19",
-        "anthropic>=0.39.0",
+        "anthropic>=0.75.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
         # Rescues Claude's occasional unescaped-quote / missing-comma
@@ -92,7 +93,7 @@ heavy_image = (
     .run_commands(
         "python -c 'from faster_whisper import WhisperModel; WhisperModel(\"medium.en\", device=\"cpu\")'"
     )
-    .add_local_python_source("prompt", "clipping")
+    .add_local_python_source("prompt", "clipping", "caption_prompt")
 )
 
 secrets = [modal.Secret.from_name("clip-engine")]
@@ -134,7 +135,6 @@ def start_render(payload: dict) -> dict:
         .select("id")
         .eq("project_id", project_id)
         .eq("selected", True)
-        .is_("boundary_flag", "null")
         .in_("render_status", ["pending", "failed"])
         .execute()
     )
@@ -151,6 +151,50 @@ def start_render(payload: dict) -> dict:
         "spawned": len(call_ids),
         "call_id": call_ids[0] if call_ids else None,
     }
+
+
+@app.function(image=lite_image, secrets=secrets, timeout=300)
+@modal.fastapi_endpoint(method="POST")
+def caption_clip(payload: dict) -> dict:
+    """Synchronous: rewrite one clip's caption with the caption guide
+    and return it. Called by the web app's Regenerate button (which has
+    already checked the clip belongs to the signed-in user)."""
+    _check_token(payload)
+    clip_id = payload.get("clip_id")
+    if not clip_id:
+        return {"ok": False, "error": "clip_id required"}
+    sb = _supabase()
+    clip = _fetch_clip(sb, clip_id)
+    raw = (clip.get("transcript_raw") or clip.get("transcript_excerpt") or "").strip()
+    if not raw:
+        return {"ok": False, "error": "No transcript stored for this clip; re-analyze the project."}
+    project = _fetch_project(sb, clip["project_id"])
+    source_url = None
+    if project.get("source_kind") == "youtube_url":
+        source_url = (project.get("source_ref") or "").strip() or None
+    try:
+        out = _write_caption(
+            raw,
+            speaker=clip.get("speaker_label"),
+            clip_title=clip.get("title"),
+            pull_quote=clip.get("pull_quote"),
+            episode_title=(project.get("title") or "").strip() or None,
+            speakers_note=_format_speakers(project.get("speakers")),
+            source_url=source_url,
+        )
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"[:400]}
+    try:
+        sb.table("clips").update(out).eq("id", clip_id).execute()
+    except Exception as e:
+        # Migration 0019 missing -> save the caption alone. Never lose
+        # a paid-for caption to a DB error: return it either way.
+        print(f"[caption] full update failed ({e!r}); saving caption_x only", flush=True)
+        try:
+            sb.table("clips").update({"caption_x": out["caption_x"]}).eq("id", clip_id).execute()
+        except Exception as e2:
+            print(f"[caption] caption_x save failed too: {e2!r}", flush=True)
+    return {"ok": True, **out}
 
 
 def _check_token(payload: dict) -> None:
@@ -229,7 +273,8 @@ def analyze_project(project_id: str) -> dict:
                 "analyze_stage": "transcribing",
                 "analyze_stage_pct": 0,
             }).eq("id", project_id).execute()
-            segments, words = _transcribe_full(
+            segments, words = _transcribe_full_cached(
+                project_id,
                 source_path,
                 tmpdir,
                 duration_s=duration_secs,
@@ -287,6 +332,7 @@ def analyze_project(project_id: str) -> dict:
                 video_uploader=video_uploader,
                 video_chapters=video_chapters,
                 length_pref=project.get("clip_length_pref"),
+                stash_key=project_id,
             )
             print(
                 f"[{project_id}] Claude returned {len(clips)} candidates · "
@@ -299,6 +345,18 @@ def analyze_project(project_id: str) -> dict:
             )
             flagged = sum(1 for c in clips if c.get("boundary_flag"))
             print(f"[{project_id}] {len(clips)} clips after boundary passes · {flagged} flagged")
+
+            # Captions are written per clip AFTER boundaries are final,
+            # so every quote comes from the exact range that renders.
+            _write_captions_for_clips(
+                clips, sentences,
+                episode_title=episode_title,
+                channel=video_uploader,
+                speakers_note=speakers_note,
+                video_description=video_description,
+                source_url=source_url_ctx,
+                log=lambda m: print(f"[{project_id}] {m}", flush=True),
+            )
 
             # Fresh client + retry: the clips insert is the one write
             # that throws away the whole (expensive) analyze run if it
@@ -375,19 +433,8 @@ def render_clip(clip_id: str) -> dict:
     project = _fetch_project(sb, clip["project_id"])
     print(f"[{clip_id}] render start · project={project['id']}")
 
-    # Clips flagged at analyze time (landed on / over the max length)
-    # don't render until a human retrims them — the retrim clears it.
-    if clip.get("boundary_flag"):
-        msg = (
-            f"Not rendered: clip is flagged ({clip['boundary_flag']}). "
-            "Trim it to where the thought ends, then render."
-        )
-        print(f"[{clip_id}] {msg}")
-        sb.table("clips").update({
-            "render_status": "failed", "error_message": msg,
-        }).eq("id", clip_id).execute()
-        _maybe_finalize_project(sb, project["id"])
-        return {"clip_id": clip_id, "error": msg}
+    # boundary_flag (hit the max length) is a UI warning only: the user
+    # has watched the clip and chose to render it, so render it.
 
     _set_clip_status(sb, clip_id, "rendering")
 
@@ -445,7 +492,15 @@ def render_clip(clip_id: str) -> dict:
             print(f"[{clip_id}] captions burned")
 
             # 6. Upload to clips bucket (TUS resumable for large files)
-            storage_path = f"{project['user_id']}/{project['id']}/{clip_id}.mp4"
+            # Fresh object name per render: re-rendering onto the same
+            # path (e.g. 9:16 -> 16:9) hit TUS "409 resource already
+            # exists" even with X-Upsert. The row points at the newest
+            # file; the previous one is removed below.
+            import time
+            prev_path = clip.get("clip_storage_path")
+            storage_path = (
+                f"{project['user_id']}/{project['id']}/{clip_id}-{int(time.time())}.mp4"
+            )
             _upload_supabase(sb, "clips", storage_path, final, "video/mp4")
             print(f"[{clip_id}] uploaded to {storage_path}")
 
@@ -455,6 +510,12 @@ def render_clip(clip_id: str) -> dict:
                 "clip_storage_path": storage_path,
                 "clip_expires_at": None,  # keep forever for now
             }).eq("id", clip_id).execute()
+            if prev_path and prev_path != storage_path:
+                try:
+                    sb.storage.from_("clips").remove([prev_path])
+                    print(f"[{clip_id}] removed previous render {prev_path}")
+                except Exception as e:
+                    print(f"[{clip_id}] old render cleanup failed (non-fatal): {e}")
 
             _maybe_finalize_project(sb, project["id"])
             print(f"[{clip_id}] render done")
@@ -1321,6 +1382,41 @@ def _extract_poster_data_url(
 # Whisper
 # ─────────────────────────────────────────────────────────────────────
 
+def _transcribe_full_cached(
+    project_id: str,
+    source: Path,
+    tmpdir: Path,
+    duration_s: float | None = None,
+    on_progress: Callable[[float], None] | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """_transcribe_full, cached on the Volume per project. The source
+    (and so the transcript) never changes for a project, so a retry or
+    Re-analyze after a downstream failure skips the whisper pass."""
+    cache_path = Path(CACHE_MOUNT) / "transcripts" / f"{project_id}.json"
+    try:
+        if cache_path.exists():
+            cached = json.loads(cache_path.read_text())
+            if cached.get("words"):
+                print(f"[cache] TRANSCRIPT HIT · {len(cached['words'])} words", flush=True)
+                if on_progress:
+                    on_progress(1.0)
+                return cached["segments"], cached["words"]
+    except Exception as e:
+        print(f"[cache] transcript read failed (non-fatal): {e}", flush=True)
+
+    segments, words = _transcribe_full(
+        source, tmpdir, duration_s=duration_s, on_progress=on_progress,
+    )
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps({"segments": segments, "words": words}))
+        source_cache.commit()
+        print("[cache] TRANSCRIPT SAVED", flush=True)
+    except Exception as e:
+        print(f"[cache] transcript save failed (non-fatal): {e}", flush=True)
+    return segments, words
+
+
 def _transcribe_full(
     source: Path,
     tmpdir: Path,
@@ -1491,16 +1587,40 @@ def _call_claude(
     video_uploader: str | None = None,
     video_chapters: list[dict] | None = None,
     length_pref: str | None = None,
+    stash_key: str | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Returns (project_title, clips). project_title may be None if
-    Claude returned the older array-only shape."""
+    Claude returned the older array-only shape.
+
+    stash_key: if parsing a response fails, the raw tool input is saved
+    to the Volume under this key, and the next analyze retries parsing
+    it before paying for a new Claude call."""
     from anthropic import Anthropic
 
+    stash = Path(f"/cache/claude_failed/{stash_key}.json") if stash_key else None
+    if stash and stash.exists():
+        try:
+            out = _parse_clips_input(json.loads(stash.read_text()))
+            print(f"[claude] recovered previous unparsed response from stash", flush=True)
+            stash.unlink()
+            source_cache.commit()
+            return out
+        except Exception as e:
+            print(f"[claude] stash still unparseable ({e}); calling Claude", flush=True)
+
     client = Anthropic(max_retries=4)
-    msg = client.messages.create(
+    # Forced tool call instead of free-text JSON: the API hands back
+    # tool input already parsed, so a raw `"` inside caption_x can't
+    # break the JSON. (The old text path fell back to json_repair,
+    # which silently cut every caption off at its first quote.)
+    # Streamed because a long podcast's clips can run past what a
+    # non-streaming request allows before the HTTP timeout.
+    with client.messages.stream(
         model=CLAUDE_MODEL,
-        max_tokens=16000,
+        max_tokens=64000,
         system=SYSTEM_PROMPT,
+        tools=[CLIPS_TOOL],
+        tool_choice={"type": "tool", "name": CLIPS_TOOL["name"]},
         messages=[
             {
                 "role": "user",
@@ -1516,80 +1636,251 @@ def _call_claude(
                 ),
             }
         ],
+    ) as stream:
+        msg = stream.get_final_message()
+
+    print(
+        f"[claude] stop_reason={msg.stop_reason} "
+        f"output_tokens={msg.usage.output_tokens}",
+        flush=True,
     )
-
-    text = "".join(block.text for block in msg.content if block.type == "text").strip()
-    return _parse_clip_json(text)
-
-
-def _parse_clip_json(raw: str) -> tuple[str | None, list[dict]]:
-    """Parse Claude's clip JSON. Tries strict json.loads first, then
-    falls back to json_repair for the common failure mode: unescaped
-    double-quotes inside string values (which happens when Claude
-    writes pull-quotes or caption_x content with raw " in the speech
-    being quoted). Finally falls back to the legacy bare-array
-    shape for backwards compatibility."""
-    raw = re.sub(r"^```(?:json)?\s*", "", raw)
-    raw = re.sub(r"\s*```$", "", raw)
-
-    def _try_object(slice_raw: str) -> tuple[str | None, list[dict]] | None:
-        parsed: dict | None = None
-        try:
-            parsed = json.loads(slice_raw)
-        except json.JSONDecodeError as strict_err:
-            # Repair pass: json_repair handles unescaped quotes,
-            # trailing commas, missing commas between fields, and a
-            # few other LLM-common mistakes. Installed in heavy_image.
-            try:
-                import json_repair
-                repaired = json_repair.loads(slice_raw)
-                if isinstance(repaired, dict):
-                    parsed = repaired
-                    print(
-                        f"[parse] strict JSON failed ({strict_err}); "
-                        f"json_repair rescued",
-                        flush=True,
-                    )
-            except Exception as repair_err:
-                print(
-                    f"[parse] json_repair also failed: {repair_err}",
-                    flush=True,
-                )
-        if parsed is None:
-            return None
-        if isinstance(parsed, dict) and isinstance(parsed.get("clips"), list):
-            title = parsed.get("project_title")
-            if isinstance(title, str):
-                title = title.strip() or None
-            else:
-                title = None
-            return title, parsed["clips"]
-        return None
-
-    # Prefer the new object shape { project_title, clips: [...] }
-    obj_start = raw.find("{")
-    obj_end = raw.rfind("}")
-    if obj_start != -1 and obj_end > obj_start:
-        result = _try_object(raw[obj_start : obj_end + 1])
-        if result is not None:
-            return result
-
-    # Legacy: Claude returned a bare array.
-    start = raw.find("[")
-    end = raw.rfind("]")
-    if start == -1 or end == -1 or end <= start:
+    # A cut-off tool call carries partial input — fail loudly rather
+    # than store half the clips / half a caption.
+    if msg.stop_reason == "max_tokens":
         raise RuntimeError(
-            f"Claude did not return valid JSON. Got: {raw[:400]}"
+            f"Claude hit max_tokens ({msg.usage.output_tokens} output tokens) "
+            "before finishing the clip list."
         )
-    array_slice = raw[start : end + 1]
+    call = next((b for b in msg.content if b.type == "tool_use"), None)
+    if call is None:
+        raise RuntimeError(
+            f"Claude didn't call {CLIPS_TOOL['name']} (stop_reason={msg.stop_reason})."
+        )
+    data = call.input if isinstance(call.input, dict) else {}
     try:
-        clips = json.loads(array_slice)
-    except json.JSONDecodeError:
-        import json_repair
-        clips = json_repair.loads(array_slice)
-    if not isinstance(clips, list):
-        raise RuntimeError("Parsed JSON is not an array")
-    return None, clips
+        return _parse_clips_input(data)
+    except Exception:
+        if stash:
+            stash.parent.mkdir(parents=True, exist_ok=True)
+            stash.write_text(json.dumps(data))
+            source_cache.commit()
+            print(f"[claude] saved unparsed response to {stash}", flush=True)
+        raise
+
+
+def _parse_clips_input(data: dict) -> tuple[str | None, list[dict]]:
+    # Even with strict tool use, Sonnet 4.5 sometimes sends the big
+    # nested clips array as a JSON-encoded *string*. Decode it leniently
+    # (see _decode_if_str) and validate every clip's shape.
+    clips = _decode_if_str(data.get("clips"))
+    if isinstance(clips, dict) and isinstance(clips.get("clips"), list):
+        clips = clips["clips"]
+    if isinstance(clips, list):
+        clips = [_decode_if_str(c) for c in clips]
+    if not isinstance(clips, list) or not all(isinstance(c, dict) for c in clips):
+        err = getattr(_decode_if_str, "last_error", None)
+        raise RuntimeError(
+            f"Tool input has no clips array (decode error: {err}): {str(data)[:300]}"
+        )
+    for c in clips:
+        for k in ("start_id", "end_id"):
+            if isinstance(c.get(k), str) and c[k].strip().lstrip("S").isdigit():
+                c[k] = int(c[k].strip().lstrip("S"))
+    title = data.get("project_title")
+    title = title.strip() or None if isinstance(title, str) else None
+    return title, clips
+
+
+def _decode_if_str(v: Any) -> Any:
+    """Decode a JSON-encoded string, tolerating what the model actually
+    emits: raw newlines/tabs inside strings (strict=False), JS-style \\'
+    escapes, and trailing junk after the array. Never json_repair — it
+    silently truncates captions at stray quotes."""
+    if not isinstance(v, str):
+        return v
+    t = v.strip()
+    if not t or t[0] not in "[{":
+        return v
+    dec = json.JSONDecoder(strict=False)
+    last = None
+    for cand in (t, t.replace("\\'", "'")):
+        try:
+            obj, _end = dec.raw_decode(cand)
+            return obj
+        except json.JSONDecodeError as e:
+            last = f"{e.msg} at char {e.pos}: {cand[max(0, e.pos - 60):e.pos + 60]!r}"
+    _decode_if_str.last_error = last
+    print(f"[claude] could not decode string field: {last}", flush=True)
+    return v
+
+
+# Mirrors the JSON shape SYSTEM_PROMPT describes; Claude fills it as
+# tool input so the API (not us) guarantees well-formed JSON.
+CLIPS_TOOL = {
+    "name": "submit_clips",
+    "description": (
+        "Submit the episode title and every clip-worthy passage, in "
+        "chronological order, following the system prompt's rules."
+    ),
+    # strict: the API enforces this schema, so clips always arrives as
+    # a real array (without it Sonnet 4.5 often sent the whole array as
+    # one JSON-encoded string, with unescaped quotes from captions).
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "project_title": {"type": "string"},
+            "clips": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "start_id": {"type": "integer"},
+                        "end_id": {"type": "integer"},
+                        "speaker": {"type": "string"},
+                        "pull_quote": {"type": "string"},
+                        "transcript_excerpt": {"type": "string"},
+                    },
+                    "required": [
+                        "title", "start_id", "end_id", "speaker",
+                        "pull_quote", "transcript_excerpt",
+                    ],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["project_title", "clips"],
+        "additionalProperties": False,
+    },
+}
+
+
+def _clip_sentences(c: dict, sentences: list[dict]) -> list[dict]:
+    clip_sents = [dict(s) for s in sentences[c["start_id"] : c["end_id"] + 1]]
+    if c.get("opening_text") and clip_sents:
+        # Leading "So/And/But" was cut at the word level.
+        clip_sents[0]["text"] = c["opening_text"]
+        clip_sents[0]["start"] = float(c["start_seconds"])
+    return clip_sents
+
+
+CAPTION_SEARCH_MAX_USES = 3
+
+
+def _write_caption(
+    clip_transcript: str,
+    *,
+    speaker: str | None = None,
+    clip_title: str | None = None,
+    pull_quote: str | None = None,
+    episode_title: str | None = None,
+    channel: str | None = None,
+    speakers_note: str | None = None,
+    video_description: str | None = None,
+    source_url: str | None = None,
+) -> dict:
+    """One clip -> {caption_x, caption_hooks, caption_notes} following
+    the caption guide (caption_prompt.py). Claude may run a few web
+    searches (context, credentials, one new fact) before calling
+    submit_caption. Falls back to no search if the org can't use it."""
+    from anthropic import Anthropic, BadRequestError
+    from caption_prompt import CAPTION_SYSTEM, SUBMIT_CAPTION_TOOL, caption_user_message
+
+    client = Anthropic(max_retries=4)
+    user = caption_user_message(
+        clip_transcript=clip_transcript,
+        today=datetime.now(timezone.utc).strftime("%B %d, %Y"),
+        speaker=speaker, clip_title=clip_title, pull_quote=pull_quote,
+        episode_title=episode_title, channel=channel,
+        speakers_note=speakers_note, video_description=video_description,
+        source_url=source_url,
+    )
+    search_tool = {
+        "type": "web_search_20250305", "name": "web_search",
+        "max_uses": CAPTION_SEARCH_MAX_USES,
+    }
+    tools: list[dict] = [search_tool, SUBMIT_CAPTION_TOOL]
+    messages: list[dict] = [{"role": "user", "content": user}]
+    no_search_note = None
+    call = None
+    for attempt in range(6):
+        forced = attempt >= 4 or len(tools) == 1
+        kwargs: dict = dict(
+            model=CLAUDE_MODEL, max_tokens=8000, system=CAPTION_SYSTEM,
+            tools=tools, messages=messages,
+        )
+        if forced:
+            kwargs["tool_choice"] = {"type": "tool", "name": SUBMIT_CAPTION_TOOL["name"]}
+        try:
+            msg = client.messages.create(**kwargs)
+        except BadRequestError as e:
+            if "web_search" in str(e) and len(tools) == 2:
+                print(f"[caption] web search unavailable ({str(e)[:160]}); writing without research", flush=True)
+                tools = [SUBMIT_CAPTION_TOOL]
+                no_search_note = "Written without web research (search unavailable); verify every credential and fact."
+                messages = [{"role": "user", "content": user}]
+                continue
+            raise
+        call = next(
+            (b for b in msg.content
+             if b.type == "tool_use" and b.name == SUBMIT_CAPTION_TOOL["name"]),
+            None,
+        )
+        if call is not None:
+            break
+        if msg.stop_reason == "max_tokens":
+            raise RuntimeError("caption writer hit max_tokens")
+        messages.append({"role": "assistant", "content": msg.content})
+        if msg.stop_reason != "pause_turn":
+            # Finished without submitting: ask for the submission.
+            messages.append({"role": "user", "content": "Now call submit_caption with the finished caption."})
+            tools = [SUBMIT_CAPTION_TOOL] if attempt >= 2 else tools
+    if call is None:
+        raise RuntimeError("caption writer never called submit_caption")
+
+    data = call.input if isinstance(call.input, dict) else {}
+    caption = (data.get("caption") or "").strip()
+    if not caption:
+        raise RuntimeError("caption writer returned an empty caption")
+
+    def _strs(v) -> list[str]:
+        v = _decode_if_str(v)
+        return [str(x).strip() for x in v if str(x).strip()] if isinstance(v, list) else []
+
+    checks = _strs(data.get("checks"))
+    if no_search_note:
+        checks.insert(0, no_search_note)
+    return {
+        "caption_x": caption,
+        "caption_hooks": _strs(data.get("hooks")) or None,
+        "caption_notes": {"checks": checks, "sources": _strs(data.get("sources"))},
+    }
+
+
+def _write_captions_for_clips(
+    clips: list[dict], sentences: list[dict], *, log: Callable[[str], None], **ctx,
+) -> None:
+    """Fill caption fields on each clip in place, a few at a time. A
+    failed caption leaves the clip without one (Regenerate fixes it)
+    rather than failing the whole analyze."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(c: dict) -> None:
+        raw = " ".join(s["text"] for s in _clip_sentences(c, sentences)).strip()
+        if not raw:
+            return
+        try:
+            c.update(_write_caption(
+                raw, speaker=c.get("speaker"), clip_title=c.get("title"),
+                pull_quote=c.get("pull_quote"), **ctx,
+            ))
+            log(f"[caption] {c.get('title')!r}: {len(c['caption_x'].split())} words")
+        except Exception as e:
+            log(f"[caption] FAILED for {c.get('title')!r}: {type(e).__name__}: {e}")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(one, clips))
 
 
 def _insert_clips(
@@ -1606,11 +1897,7 @@ def _insert_clips(
     for idx, c in enumerate(clips, start=1):
         start_s = float(c["start_seconds"])
         end_s = float(c["end_seconds"])
-        clip_sents = [dict(s) for s in sentences[c["start_id"] : c["end_id"] + 1]]
-        if c.get("opening_text") and clip_sents:
-            # Leading "So/And/But" was cut at the word level.
-            clip_sents[0]["text"] = c["opening_text"]
-            clip_sents[0]["start"] = start_s
+        clip_sents = _clip_sentences(c, sentences)
         raw = " ".join(s["text"] for s in clip_sents).strip()
 
         pq = (c.get("pull_quote") or "").strip()
@@ -1643,6 +1930,8 @@ def _insert_clips(
             "transcript_excerpt": c.get("transcript_excerpt") or None,
             "pull_quote": c.get("pull_quote") or None,
             "caption_x": c.get("caption_x") or None,
+            "caption_hooks": c.get("caption_hooks") or None,
+            "caption_notes": c.get("caption_notes") or None,
             "transcript_raw": raw or None,
             # Sentence-level timings make the candidate preview's live
             # captions much tighter than 5-15s whisper segments.
@@ -1654,7 +1943,18 @@ def _insert_clips(
         })
     if not rows:
         return
-    sb.table("clips").insert(rows).execute()
+    try:
+        sb.table("clips").insert(rows).execute()
+    except Exception as e:
+        # Migration 0019 not applied yet: keep the captions, drop the
+        # hook/check columns rather than lose the whole analyze.
+        if "caption_hooks" not in repr(e) and "caption_notes" not in repr(e):
+            raise
+        print(f"[clips] caption_hooks/notes columns missing; inserting without them", flush=True)
+        for r in rows:
+            r.pop("caption_hooks", None)
+            r.pop("caption_notes", None)
+        sb.table("clips").insert(rows).execute()
 
 
 def _normalize_for_match(s: str) -> str:

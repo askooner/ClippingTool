@@ -288,7 +288,6 @@ export async function startRender(
     .select("id, style_locked")
     .eq("project_id", projectId)
     .eq("selected", true)
-    .is("boundary_flag", null)
     .in("render_status", ["pending", "failed"]);
 
   if (!toRender || toRender.length === 0) {
@@ -479,11 +478,12 @@ export async function toggleClipSelected(
   selected: boolean,
 ): Promise<void> {
   const supabase = await createClient();
-  let q = supabase.from("clips").update({ selected }).eq("id", clipId);
-  // Flagged clips (hit the max duration) can't be queued for render
-  // until a retrim clears the flag. Deselecting is always allowed.
-  if (selected) q = q.is("boundary_flag", null);
-  const { error } = await q;
+  // Flagged clips (hit the max duration) are a warning, not a block —
+  // the user can watch it and choose to render it anyway.
+  const { error } = await supabase
+    .from("clips")
+    .update({ selected })
+    .eq("id", clipId);
   if (error) throw new Error(error.message);
 }
 
@@ -581,17 +581,11 @@ export async function retryRenderClip(
 
   const { data: clip } = await supabase
     .from("clips")
-    .select("id, project_id, user_id, boundary_flag")
+    .select("id, project_id, user_id")
     .eq("id", clipId)
     .single();
   if (!clip) return { ok: false, error: "Clip not found." };
   if (clip.user_id !== user.id) return { ok: false, error: "Not yours." };
-  if (clip.boundary_flag) {
-    return {
-      ok: false,
-      error: "Clip is flagged (hit the max length). Trim it first.",
-    };
-  }
 
   const admin = createAdminClient();
   await admin
@@ -778,145 +772,81 @@ export async function getSignedUrlsForProject(
   return out;
 }
 
+export type CaptionNotes = { checks: string[]; sources: string[] };
+
 /**
- * Ask Claude for a fresh caption for a single clip using the raw
- * whisper transcript we already stored. Doesn't re-analyze the whole
- * project — direct Anthropic API call from the server, one clip's
- * worth of context, ~$0.01 per shot.
+ * Rewrite one clip's caption with the caption guide, from the clip's
+ * stored transcript. Doesn't re-analyze the project. Returns the
+ * caption plus three hook options and a human check list.
  */
-export async function regenerateClipCaption(
-  clipId: string,
-): Promise<{ ok: boolean; caption?: string; error?: string }> {
+
+export async function regenerateClipCaption(clipId: string): Promise<{
+  ok: boolean;
+  caption?: string;
+  hooks?: string[] | null;
+  notes?: CaptionNotes | null;
+  error?: string;
+}> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Not authenticated." };
 
-  const apiKey = env.anthropic.apiKey;
-  if (!apiKey) {
-    return {
-      ok: false,
-      error: "Server missing ANTHROPIC_API_KEY.",
-    };
-  }
-
-  // Pull clip + parent project (for speakers hint).
   const { data: clip } = await supabase
     .from("clips")
-    .select(
-      "id, project_id, user_id, title, speaker_label, pull_quote, transcript_raw, transcript_excerpt",
-    )
+    .select("id, project_id, user_id")
     .eq("id", clipId)
     .single();
   if (!clip) return { ok: false, error: "Clip not found." };
   if (clip.user_id !== user.id) return { ok: false, error: "Not yours." };
 
-  const raw = (clip.transcript_raw || clip.transcript_excerpt || "").trim();
-  if (!raw) {
-    return {
-      ok: false,
-      error:
-        "No transcript stored for this clip — re-analyze the project to enable regenerating captions.",
-    };
+  // The worker owns the caption guide prompt (worker/caption_prompt.py)
+  // so analyze and Regenerate write captions the same way. Synchronous:
+  // a caption with a few web searches takes ~30-90s.
+  const url = env.modal.captionUrl;
+  const token = env.modal.workerToken;
+  if (!url || !token) {
+    return { ok: false, error: "Modal caption URL or worker token not configured." };
   }
-
-  const { data: project } = await supabase
-    .from("projects")
-    .select("speakers")
-    .eq("id", clip.project_id)
-    .single();
-  const speakersRaw = (project?.speakers as { raw?: string } | null)?.raw ?? "";
-
-  const system = CAPTION_ONLY_SYSTEM;
-  const userMsg = buildCaptionUserMessage({
-    title: clip.title ?? "",
-    speaker: clip.speaker_label ?? "",
-    speakersNote: speakersRaw,
-    pullQuote: clip.pull_quote ?? "",
-    transcript: raw,
-  });
-
-  let captionText = "";
+  let body: {
+    ok?: boolean;
+    error?: string;
+    caption_x?: string;
+    caption_hooks?: string[] | null;
+    caption_notes?: CaptionNotes | null;
+  };
   try {
-    const resp = await fetch("https://api.anthropic.com/v1/messages", {
+    const res = await fetch(url, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: "claude-sonnet-4-5",
-        max_tokens: 2000,
-        system,
-        messages: [{ role: "user", content: userMsg }],
-      }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clip_id: clipId, token }),
+      signal: AbortSignal.timeout(280_000),
     });
-    if (!resp.ok) {
-      const txt = (await resp.text()).slice(0, 400);
-      return { ok: false, error: `Anthropic ${resp.status}: ${txt}` };
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: `Caption worker ${res.status}: ${(await res.text()).slice(0, 300)}`,
+      };
     }
-    const body = (await resp.json()) as {
-      content?: Array<{ type: string; text?: string }>;
-    };
-    captionText = (body.content ?? [])
-      .filter((b) => b.type === "text")
-      .map((b) => b.text ?? "")
-      .join("")
-      .trim();
+    body = await res.json();
   } catch (e) {
     return {
       ok: false,
       error: e instanceof Error ? e.message : "Regenerate failed.",
     };
   }
-
-  if (!captionText) return { ok: false, error: "Claude returned nothing." };
-
-  const admin = createAdminClient();
-  await admin
-    .from("clips")
-    .update({ caption_x: captionText })
-    .eq("id", clipId);
+  if (!body.ok || !body.caption_x) {
+    return { ok: false, error: body.error ?? "Caption worker returned nothing." };
+  }
 
   revalidatePath(`/project/${clip.project_id}`);
-  return { ok: true, caption: captionText };
-}
-
-const CAPTION_ONLY_SYSTEM = `You are drafting a long-form X (Twitter) post about a single moment from a longer conversation. Your job: write ONE caption in the "BigBrainBizness" voice — crisp, quote-driven, no fluff, no emojis, no hashtags.
-
-Structure:
-1. Opening hook: "Speaker name on [angle]:" (ends with a colon)
-2. 1-3 sentences of setup, paraphrased from the transcript
-3. Quote-and-narrative alternation. Every "double-quoted" phrase must be verbatim from the transcript. Attribute quotes ("He explains:", "She recalls:")
-4. Closing takeaway in your own voice (no quotes), 1-2 sentences
-
-Rules:
-- Sentence case throughout
-- No emojis, no hashtags, no "thread" formatting
-- 350-500 words
-- Every direct quote is verbatim from the transcript. Never paraphrase inside quotation marks.
-- If the transcript is thin, keep the caption shorter — do not invent context.
-- Output ONLY the caption text. No preamble, no explanation, no JSON.`;
-
-function buildCaptionUserMessage(input: {
-  title: string;
-  speaker: string;
-  speakersNote: string;
-  pullQuote: string;
-  transcript: string;
-}): string {
-  const parts: string[] = [];
-  if (input.title) parts.push(`Clip topic hint: ${input.title}`);
-  if (input.speaker) parts.push(`Main speaker in this clip: ${input.speaker}`);
-  if (input.speakersNote) parts.push(`Speakers context: ${input.speakersNote}`);
-  if (input.pullQuote)
-    parts.push(`Previous pull-quote candidate: "${input.pullQuote}"`);
-  parts.push("");
-  parts.push("Transcript of this clip (verbatim, from Whisper):");
-  parts.push(input.transcript);
-  return parts.join("\n");
+  return {
+    ok: true,
+    caption: body.caption_x,
+    hooks: body.caption_hooks ?? null,
+    notes: body.caption_notes ?? null,
+  };
 }
 
 /**

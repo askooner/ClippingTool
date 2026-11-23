@@ -169,13 +169,23 @@ function ProcessingView({
 
 async function BoardView({ projectId }: { projectId: string }) {
   const supabase = await createClient();
-  const { data: clips } = await supabase
+  const base =
+    "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, boundary_flag, caption_x, caption_instagram, caption_youtube, caption_linkedin";
+  const withGuide = await supabase
     .from("clips")
-    .select(
-      "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, boundary_flag, caption_x, caption_instagram, caption_youtube, caption_linkedin",
-    )
+    .select(`${base}, caption_hooks, caption_notes`)
     .eq("project_id", projectId)
     .order("candidate_index");
+  // Falls back if migration 0019 (caption_hooks/notes) isn't applied.
+  const clips = withGuide.error
+    ? (
+        await supabase
+          .from("clips")
+          .select(base)
+          .eq("project_id", projectId)
+          .order("candidate_index")
+      ).data
+    : withGuide.data;
 
   if (!clips || clips.length === 0) {
     return (

@@ -41,6 +41,10 @@ export type BoardClip = {
   // thought. Flagged clips can't be rendered until retrimmed.
   boundary_flag: string | null;
   caption_x: string | null;
+  // Caption guide output: hook options (recommended first) and what a
+  // human should verify before posting.
+  caption_hooks: string[] | null;
+  caption_notes: { checks?: string[]; sources?: string[] } | null;
   caption_instagram: string | null;
   caption_youtube: string | null;
   caption_linkedin: string | null;
@@ -155,7 +159,6 @@ export function ClipsBoard({
   ).length;
 
   function toggle(clipId: string, next: boolean) {
-    if (next && clips.find((c) => c.id === clipId)?.boundary_flag) return;
     setClips((prev) =>
       prev.map((c) => (c.id === clipId ? { ...c, selected: next } : c)),
     );
@@ -444,12 +447,12 @@ function MobileRail({
                   type="checkbox"
                   checked={c.selected}
                   onChange={(e) => onToggle(c.id, e.target.checked)}
-                  disabled={disabled || isDone || !!c.boundary_flag}
+                  disabled={disabled || isDone}
                   title={
                     isDone
                       ? "Already rendered"
                       : c.boundary_flag
-                        ? flagLabel(c.boundary_flag)
+                        ? `${flagLabel(c.boundary_flag)} — you can still render it`
                         : "Include in render"
                   }
                   className="mt-1 h-4 w-4 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
@@ -511,12 +514,12 @@ function RailRow({
         type="checkbox"
         checked={clip.selected}
         onChange={(e) => onToggle(e.target.checked)}
-        disabled={disabled || status === "done" || !!clip.boundary_flag}
+        disabled={disabled || status === "done"}
         title={
           status === "done"
             ? "Already rendered"
             : clip.boundary_flag
-              ? flagLabel(clip.boundary_flag)
+              ? `${flagLabel(clip.boundary_flag)} — you can still render it`
               : "Include in render"
         }
         className="mt-1 h-3.5 w-3.5 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-30"
@@ -682,9 +685,9 @@ function MainPane({
         </div>
         {clip.boundary_flag && !rendered ? (
           <p className="mt-2 rounded-md border border-amber-700/60 bg-amber-950/40 px-2.5 py-1.5 text-xs text-amber-200">
-            {flagLabel(clip.boundary_flag)}. The end was set by the length
-            cap, not by the thought ending. Trim it to where the point
-            lands to enable rendering.
+            {flagLabel(clip.boundary_flag)}. The end may have been set by
+            the length cap rather than the thought ending. Watch the end
+            and trim if it cuts off — or render it as is.
           </p>
         ) : null}
       </div>
@@ -706,7 +709,7 @@ function MainPane({
         <IncludeToggle
           selected={clip.selected}
           onToggle={onToggle}
-          disabled={disabled || !!clip.boundary_flag}
+          disabled={disabled}
         />
       )}
     </header>
@@ -751,6 +754,8 @@ function MainPane({
             <CaptionEditor
               clipId={clip.id}
               initial={clip.caption_x ?? ""}
+              hooks={clip.caption_hooks}
+              notes={clip.caption_notes}
               onChange={onCaptionChange}
               pullQuote={clip.pull_quote}
               rows={12}
@@ -812,6 +817,8 @@ function MainPane({
           <CaptionEditor
             clipId={clip.id}
             initial={clip.caption_x ?? ""}
+            hooks={clip.caption_hooks}
+            notes={clip.caption_notes}
             onChange={onCaptionChange}
             pullQuote={clip.pull_quote}
           />
@@ -1009,17 +1016,36 @@ function VideoPane({ videoUrl }: { videoUrl: string | undefined }) {
 function CaptionEditor({
   clipId,
   initial,
+  hooks: initialHooks,
+  notes: initialNotes,
   onChange,
   pullQuote,
   rows = 6,
 }: {
   clipId: string;
   initial: string;
+  hooks: string[] | null;
+  notes: { checks?: string[]; sources?: string[] } | null;
   onChange: (next: string) => void;
   pullQuote: string | null;
   rows?: number;
 }) {
   const [value, setValue] = useState(initial);
+  const [hooks, setHooks] = useState(initialHooks ?? []);
+  const [notes, setNotes] = useState(initialNotes);
+
+  useEffect(() => {
+    setHooks(initialHooks ?? []);
+    setNotes(initialNotes);
+  }, [initialHooks, initialNotes]);
+
+  // Swap the caption's first paragraph (the hook) for another option.
+  function applyHook(hook: string) {
+    const rest = value.replace(/^[\s\S]*?(\n\s*\n|$)/, "");
+    const next = rest ? `${hook}\n\n${rest}` : hook;
+    setValue(next);
+    persist(next);
+  }
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">(
     "idle",
   );
@@ -1060,6 +1086,8 @@ function CaptionEditor({
         return;
       }
       setValue(res.caption);
+      setHooks(res.hooks ?? []);
+      setNotes(res.notes ?? null);
       onChange(res.caption);
       setStatus("saved");
       setTimeout(() => setStatus("idle"), 1200);
@@ -1102,6 +1130,65 @@ function CaptionEditor({
           Key line: &ldquo;{pullQuote}&rdquo;
         </div>
       ) : null}
+      {hooks.length > 1 ? (
+        <div className="border-t border-zinc-900 px-3 py-2">
+          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+            Hook options
+          </div>
+          <ul className="flex flex-col gap-1.5">
+            {hooks.map((h, i) => {
+              const inUse = value.trimStart().startsWith(h.trim());
+              return (
+                <li key={i} className="flex items-start gap-2 text-xs text-zinc-300">
+                  <span className="min-w-0 flex-1 leading-relaxed">
+                    {h}
+                    {i === 0 ? (
+                      <span className="ml-1.5 text-[10px] text-zinc-500">recommended</span>
+                    ) : null}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => applyHook(h)}
+                    disabled={inUse || regenerating}
+                    className="flex-shrink-0 rounded border border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-zinc-600 disabled:opacity-40"
+                  >
+                    {inUse ? "In use" : "Use"}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
+      {notes?.checks?.length || notes?.sources?.length ? (
+        <div className="border-t border-zinc-900 bg-amber-950/10 px-3 py-2">
+          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-amber-500/80">
+            Check before posting
+          </div>
+          {notes?.checks?.length ? (
+            <ul className="flex list-disc flex-col gap-1 pl-4 text-xs leading-relaxed text-zinc-300">
+              {notes.checks.map((c, i) => (
+                <li key={i}>{c}</li>
+              ))}
+            </ul>
+          ) : null}
+          {notes?.sources?.length ? (
+            <div className="mt-2 flex flex-col gap-0.5">
+              {notes.sources.map((u, i) => (
+                <a
+                  key={i}
+                  href={u}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="truncate text-[11px] text-indigo-400 hover:text-indigo-300"
+                >
+                  {u}
+                </a>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {regenError ? (
         <div className="border-t border-red-900/60 bg-red-950/20 px-3 py-2 text-[11px] text-red-300">
           {regenError}
@@ -1112,7 +1199,7 @@ function CaptionEditor({
           type="button"
           onClick={onRegenerate}
           disabled={regenerating}
-          title="Ask Claude for a fresh caption from the raw transcript"
+          title="Rewrite the caption with the caption guide (researches context; ~30-90s)"
           className="flex items-center gap-1.5 rounded border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-600 disabled:opacity-50"
         >
           <svg
