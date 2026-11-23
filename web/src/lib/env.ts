@@ -44,6 +44,13 @@ export const env = {
     get renderUrl() {
       return process.env.MODAL_RENDER_URL || undefined;
     },
+    // Synchronous caption writer (worker caption_clip). Defaults to the
+    // render URL's sibling endpoint so no new env var is needed.
+    get captionUrl() {
+      if (process.env.MODAL_CAPTION_URL) return process.env.MODAL_CAPTION_URL;
+      const r = process.env.MODAL_RENDER_URL;
+      return r ? r.replace("start-render", "caption-clip") : undefined;
+    },
     get pollUrl() {
       return process.env.MODAL_POLL_URL || undefined;
     },

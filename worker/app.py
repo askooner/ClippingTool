@@ -44,8 +44,9 @@ lite_image = (
     .pip_install(
         "fastapi[standard]>=0.115.0",
         "supabase>=2.8.0",
+        "anthropic>=0.75.0",
     )
-    .add_local_python_source("prompt", "clipping")
+    .add_local_python_source("prompt", "clipping", "caption_prompt")
 )
 
 # GPU image for the heavy work — ffmpeg + faster-whisper + Claude.
@@ -81,7 +82,7 @@ heavy_image = (
         # available here, so this pin has to stay at the latest
         # stable that actually exists on the mirror.
         "yt-dlp>=2026.8.19",
-        "anthropic>=0.39.0",
+        "anthropic>=0.75.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
         # Rescues Claude's occasional unescaped-quote / missing-comma
@@ -92,7 +93,7 @@ heavy_image = (
     .run_commands(
         "python -c 'from faster_whisper import WhisperModel; WhisperModel(\"medium.en\", device=\"cpu\")'"
     )
-    .add_local_python_source("prompt", "clipping")
+    .add_local_python_source("prompt", "clipping", "caption_prompt")
 )
 
 secrets = [modal.Secret.from_name("clip-engine")]
@@ -150,6 +151,50 @@ def start_render(payload: dict) -> dict:
         "spawned": len(call_ids),
         "call_id": call_ids[0] if call_ids else None,
     }
+
+
+@app.function(image=lite_image, secrets=secrets, timeout=300)
+@modal.fastapi_endpoint(method="POST")
+def caption_clip(payload: dict) -> dict:
+    """Synchronous: rewrite one clip's caption with the caption guide
+    and return it. Called by the web app's Regenerate button (which has
+    already checked the clip belongs to the signed-in user)."""
+    _check_token(payload)
+    clip_id = payload.get("clip_id")
+    if not clip_id:
+        return {"ok": False, "error": "clip_id required"}
+    sb = _supabase()
+    clip = _fetch_clip(sb, clip_id)
+    raw = (clip.get("transcript_raw") or clip.get("transcript_excerpt") or "").strip()
+    if not raw:
+        return {"ok": False, "error": "No transcript stored for this clip; re-analyze the project."}
+    project = _fetch_project(sb, clip["project_id"])
+    source_url = None
+    if project.get("source_kind") == "youtube_url":
+        source_url = (project.get("source_ref") or "").strip() or None
+    try:
+        out = _write_caption(
+            raw,
+            speaker=clip.get("speaker_label"),
+            clip_title=clip.get("title"),
+            pull_quote=clip.get("pull_quote"),
+            episode_title=(project.get("title") or "").strip() or None,
+            speakers_note=_format_speakers(project.get("speakers")),
+            source_url=source_url,
+        )
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"[:400]}
+    try:
+        sb.table("clips").update(out).eq("id", clip_id).execute()
+    except Exception as e:
+        # Migration 0019 missing -> save the caption alone. Never lose
+        # a paid-for caption to a DB error: return it either way.
+        print(f"[caption] full update failed ({e!r}); saving caption_x only", flush=True)
+        try:
+            sb.table("clips").update({"caption_x": out["caption_x"]}).eq("id", clip_id).execute()
+        except Exception as e2:
+            print(f"[caption] caption_x save failed too: {e2!r}", flush=True)
+    return {"ok": True, **out}
 
 
 def _check_token(payload: dict) -> None:
@@ -300,6 +345,18 @@ def analyze_project(project_id: str) -> dict:
             )
             flagged = sum(1 for c in clips if c.get("boundary_flag"))
             print(f"[{project_id}] {len(clips)} clips after boundary passes · {flagged} flagged")
+
+            # Captions are written per clip AFTER boundaries are final,
+            # so every quote comes from the exact range that renders.
+            _write_captions_for_clips(
+                clips, sentences,
+                episode_title=episode_title,
+                channel=video_uploader,
+                speakers_note=speakers_note,
+                video_description=video_description,
+                source_url=source_url_ctx,
+                log=lambda m: print(f"[{project_id}] {m}", flush=True),
+            )
 
             # Fresh client + retry: the clips insert is the one write
             # that throws away the whole (expensive) analyze run if it
@@ -1684,14 +1741,10 @@ CLIPS_TOOL = {
                         "speaker": {"type": "string"},
                         "pull_quote": {"type": "string"},
                         "transcript_excerpt": {"type": "string"},
-                        "caption_x": {
-                            "type": "string",
-                            "description": "Full long-form X post, 350-500 words.",
-                        },
                     },
                     "required": [
                         "title", "start_id", "end_id", "speaker",
-                        "pull_quote", "transcript_excerpt", "caption_x",
+                        "pull_quote", "transcript_excerpt",
                     ],
                     "additionalProperties": False,
                 },
@@ -1701,6 +1754,133 @@ CLIPS_TOOL = {
         "additionalProperties": False,
     },
 }
+
+
+def _clip_sentences(c: dict, sentences: list[dict]) -> list[dict]:
+    clip_sents = [dict(s) for s in sentences[c["start_id"] : c["end_id"] + 1]]
+    if c.get("opening_text") and clip_sents:
+        # Leading "So/And/But" was cut at the word level.
+        clip_sents[0]["text"] = c["opening_text"]
+        clip_sents[0]["start"] = float(c["start_seconds"])
+    return clip_sents
+
+
+CAPTION_SEARCH_MAX_USES = 3
+
+
+def _write_caption(
+    clip_transcript: str,
+    *,
+    speaker: str | None = None,
+    clip_title: str | None = None,
+    pull_quote: str | None = None,
+    episode_title: str | None = None,
+    channel: str | None = None,
+    speakers_note: str | None = None,
+    video_description: str | None = None,
+    source_url: str | None = None,
+) -> dict:
+    """One clip -> {caption_x, caption_hooks, caption_notes} following
+    the caption guide (caption_prompt.py). Claude may run a few web
+    searches (context, credentials, one new fact) before calling
+    submit_caption. Falls back to no search if the org can't use it."""
+    from anthropic import Anthropic, BadRequestError
+    from caption_prompt import CAPTION_SYSTEM, SUBMIT_CAPTION_TOOL, caption_user_message
+
+    client = Anthropic(max_retries=4)
+    user = caption_user_message(
+        clip_transcript=clip_transcript,
+        today=datetime.now(timezone.utc).strftime("%B %d, %Y"),
+        speaker=speaker, clip_title=clip_title, pull_quote=pull_quote,
+        episode_title=episode_title, channel=channel,
+        speakers_note=speakers_note, video_description=video_description,
+        source_url=source_url,
+    )
+    search_tool = {
+        "type": "web_search_20250305", "name": "web_search",
+        "max_uses": CAPTION_SEARCH_MAX_USES,
+    }
+    tools: list[dict] = [search_tool, SUBMIT_CAPTION_TOOL]
+    messages: list[dict] = [{"role": "user", "content": user}]
+    no_search_note = None
+    call = None
+    for attempt in range(6):
+        forced = attempt >= 4 or len(tools) == 1
+        kwargs: dict = dict(
+            model=CLAUDE_MODEL, max_tokens=8000, system=CAPTION_SYSTEM,
+            tools=tools, messages=messages,
+        )
+        if forced:
+            kwargs["tool_choice"] = {"type": "tool", "name": SUBMIT_CAPTION_TOOL["name"]}
+        try:
+            msg = client.messages.create(**kwargs)
+        except BadRequestError as e:
+            if "web_search" in str(e) and len(tools) == 2:
+                print(f"[caption] web search unavailable ({str(e)[:160]}); writing without research", flush=True)
+                tools = [SUBMIT_CAPTION_TOOL]
+                no_search_note = "Written without web research (search unavailable); verify every credential and fact."
+                messages = [{"role": "user", "content": user}]
+                continue
+            raise
+        call = next(
+            (b for b in msg.content
+             if b.type == "tool_use" and b.name == SUBMIT_CAPTION_TOOL["name"]),
+            None,
+        )
+        if call is not None:
+            break
+        if msg.stop_reason == "max_tokens":
+            raise RuntimeError("caption writer hit max_tokens")
+        messages.append({"role": "assistant", "content": msg.content})
+        if msg.stop_reason != "pause_turn":
+            # Finished without submitting: ask for the submission.
+            messages.append({"role": "user", "content": "Now call submit_caption with the finished caption."})
+            tools = [SUBMIT_CAPTION_TOOL] if attempt >= 2 else tools
+    if call is None:
+        raise RuntimeError("caption writer never called submit_caption")
+
+    data = call.input if isinstance(call.input, dict) else {}
+    caption = (data.get("caption") or "").strip()
+    if not caption:
+        raise RuntimeError("caption writer returned an empty caption")
+
+    def _strs(v) -> list[str]:
+        v = _decode_if_str(v)
+        return [str(x).strip() for x in v if str(x).strip()] if isinstance(v, list) else []
+
+    checks = _strs(data.get("checks"))
+    if no_search_note:
+        checks.insert(0, no_search_note)
+    return {
+        "caption_x": caption,
+        "caption_hooks": _strs(data.get("hooks")) or None,
+        "caption_notes": {"checks": checks, "sources": _strs(data.get("sources"))},
+    }
+
+
+def _write_captions_for_clips(
+    clips: list[dict], sentences: list[dict], *, log: Callable[[str], None], **ctx,
+) -> None:
+    """Fill caption fields on each clip in place, a few at a time. A
+    failed caption leaves the clip without one (Regenerate fixes it)
+    rather than failing the whole analyze."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(c: dict) -> None:
+        raw = " ".join(s["text"] for s in _clip_sentences(c, sentences)).strip()
+        if not raw:
+            return
+        try:
+            c.update(_write_caption(
+                raw, speaker=c.get("speaker"), clip_title=c.get("title"),
+                pull_quote=c.get("pull_quote"), **ctx,
+            ))
+            log(f"[caption] {c.get('title')!r}: {len(c['caption_x'].split())} words")
+        except Exception as e:
+            log(f"[caption] FAILED for {c.get('title')!r}: {type(e).__name__}: {e}")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(one, clips))
 
 
 def _insert_clips(
@@ -1717,11 +1897,7 @@ def _insert_clips(
     for idx, c in enumerate(clips, start=1):
         start_s = float(c["start_seconds"])
         end_s = float(c["end_seconds"])
-        clip_sents = [dict(s) for s in sentences[c["start_id"] : c["end_id"] + 1]]
-        if c.get("opening_text") and clip_sents:
-            # Leading "So/And/But" was cut at the word level.
-            clip_sents[0]["text"] = c["opening_text"]
-            clip_sents[0]["start"] = start_s
+        clip_sents = _clip_sentences(c, sentences)
         raw = " ".join(s["text"] for s in clip_sents).strip()
 
         pq = (c.get("pull_quote") or "").strip()
@@ -1754,6 +1930,8 @@ def _insert_clips(
             "transcript_excerpt": c.get("transcript_excerpt") or None,
             "pull_quote": c.get("pull_quote") or None,
             "caption_x": c.get("caption_x") or None,
+            "caption_hooks": c.get("caption_hooks") or None,
+            "caption_notes": c.get("caption_notes") or None,
             "transcript_raw": raw or None,
             # Sentence-level timings make the candidate preview's live
             # captions much tighter than 5-15s whisper segments.
@@ -1765,7 +1943,18 @@ def _insert_clips(
         })
     if not rows:
         return
-    sb.table("clips").insert(rows).execute()
+    try:
+        sb.table("clips").insert(rows).execute()
+    except Exception as e:
+        # Migration 0019 not applied yet: keep the captions, drop the
+        # hook/check columns rather than lose the whole analyze.
+        if "caption_hooks" not in repr(e) and "caption_notes" not in repr(e):
+            raise
+        print(f"[clips] caption_hooks/notes columns missing; inserting without them", flush=True)
+        for r in rows:
+            r.pop("caption_hooks", None)
+            r.pop("caption_notes", None)
+        sb.table("clips").insert(rows).execute()
 
 
 def _normalize_for_match(s: str) -> str:
