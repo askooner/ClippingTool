@@ -11,7 +11,7 @@ export default async function RootPage() {
   } = await sb.auth.getUser();
 
   // Logged-in users skip the landing and go straight to their work.
-  if (user) redirect("/dashboard");
+  if (user) redirect("/home");
 
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
@@ -45,7 +45,7 @@ function SiteHeader({ loggedIn }: { loggedIn: boolean }) {
         </Link>
         {loggedIn ? (
           <Link
-            href="/dashboard"
+            href="/home"
             className="rounded-md bg-indigo-500 px-3 py-1.5 font-medium text-white hover:bg-indigo-400"
           >
             Dashboard

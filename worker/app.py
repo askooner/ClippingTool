@@ -348,8 +348,22 @@ def analyze_project(project_id: str) -> dict:
 
             # Captions are written per clip AFTER boundaries are final,
             # so every quote comes from the exact range that renders.
+            sb.table("projects").update({
+                "analyze_stage": "captions",
+                "analyze_stage_pct": 0,
+            }).eq("id", project_id).execute()
+
+            def _on_caption_progress(done: int, total: int) -> None:
+                try:
+                    sb.table("projects").update({
+                        "analyze_stage_pct": int(done * 100 / max(1, total)),
+                    }).eq("id", project_id).execute()
+                except Exception as e:  # progress is cosmetic
+                    print(f"[{project_id}] caption progress update failed: {e}", flush=True)
+
             _write_captions_for_clips(
                 clips, sentences,
+                on_progress=_on_caption_progress,
                 episode_title=episode_title,
                 channel=video_uploader,
                 speakers_note=speakers_note,
@@ -1859,7 +1873,8 @@ def _write_caption(
 
 
 def _write_captions_for_clips(
-    clips: list[dict], sentences: list[dict], *, log: Callable[[str], None], **ctx,
+    clips: list[dict], sentences: list[dict], *, log: Callable[[str], None],
+    on_progress: Callable[[int, int], None] | None = None, **ctx,
 ) -> None:
     """Fill caption fields on each clip in place, a few at a time. A
     failed caption leaves the clip without one (Regenerate fixes it)
@@ -1879,8 +1894,21 @@ def _write_captions_for_clips(
         except Exception as e:
             log(f"[caption] FAILED for {c.get('title')!r}: {type(e).__name__}: {e}")
 
+    import threading
+
+    lock = threading.Lock()
+    finished = [0]
+
+    def tracked(c: dict) -> None:
+        one(c)
+        with lock:
+            finished[0] += 1
+            n = finished[0]
+        if on_progress:
+            on_progress(n, len(clips))
+
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(one, clips))
+        list(pool.map(tracked, clips))
 
 
 def _insert_clips(

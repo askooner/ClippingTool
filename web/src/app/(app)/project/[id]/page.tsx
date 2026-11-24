@@ -1,0 +1,179 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+
+import { getSignedUrlsForProject } from "@/app/actions/projects";
+import { getPreferences } from "@/app/actions/preferences";
+import { AutoPoller } from "@/components/auto-poller";
+import { AutoTrigger } from "@/components/auto-trigger";
+import { ClipsBoard, type BoardClip } from "@/components/clips-board";
+import { ProcessingCard } from "@/components/processing-card";
+import { ProjectOptions } from "@/components/project-options";
+import { ReanalyzeButton } from "@/components/reanalyze-button";
+import { RetryAnalyzeButton } from "@/components/retry-analyze-button";
+import { ShortcutsHelp } from "@/components/shortcuts-help";
+import type { ClipLengthPref } from "@/lib/clip-limits";
+import { projectStatus, TONE_CLASSES } from "@/lib/status";
+import { createClient } from "@/lib/supabase/server";
+
+export default async function ProjectPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const supabase = await createClient();
+
+  const { data: project } = await supabase
+    .from("projects")
+    .select("*")
+    .eq("id", id)
+    .single();
+  if (!project) notFound();
+
+  const { data: clipStates } = await supabase
+    .from("clips")
+    .select("id, render_status, selected")
+    .eq("project_id", id);
+  const st = projectStatus(project.status, clipStates ?? [], project.analyze_stage_pct);
+  const processing = project.status === "pending" || project.status === "analyzing";
+  const showBoard =
+    project.status === "awaiting_selection" ||
+    project.status === "done" ||
+    project.status === "rendering";
+  const sourceLabel =
+    project.source_kind === "youtube_url" ? "YouTube" : "Uploaded file";
+
+  return (
+    <div className="mx-auto w-full max-w-[1280px] px-4 pb-28 pt-6 sm:px-8 sm:pt-8">
+      <AutoPoller status={project.status} />
+
+      <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <Link href="/library" className="text-[13px] text-zinc-500 hover:text-zinc-300">
+            Library
+          </Link>
+          <span className="px-1.5 text-[13px] text-zinc-700">/</span>
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <h1 className="min-w-0 text-balance text-2xl font-semibold leading-tight tracking-tight sm:text-[28px]">
+              {project.title || "Untitled episode"}
+            </h1>
+            <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${TONE_CLASSES[st.tone]}`}>
+              {st.label}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {showBoard ? <ShortcutsHelp /> : null}
+          <ProjectOptions
+            projectId={project.id}
+            clipLength={(project.clip_length_pref as ClipLengthPref) ?? "any"}
+            canReanalyze={["awaiting_selection", "done", "failed"].includes(project.status)}
+            disabled={processing}
+          />
+        </div>
+      </div>
+
+      {processing ? (
+        <div className="mx-auto max-w-3xl">
+          <ProcessingCard
+            status={project.status}
+            stage={project.analyze_stage ?? null}
+            stagePct={project.analyze_stage_pct ?? 0}
+            startedAt={project.analyze_started_at ?? null}
+            durationSecs={project.duration_secs ?? null}
+            title={project.title || "Your video"}
+            thumbnailUrl={project.thumbnail_url ?? null}
+            sourceLabel={sourceLabel}
+            footer={
+              project.status === "pending" ? (
+                <>
+                  {!project.modal_job_id ? <AutoTrigger projectId={project.id} /> : null}
+                  <RetryAnalyzeButton projectId={project.id} startedAt={project.analyze_started_at ?? null} />
+                </>
+              ) : null
+            }
+          />
+        </div>
+      ) : showBoard ? (
+        <Suspense fallback={null}>
+          <BoardView projectId={project.id} />
+        </Suspense>
+      ) : (
+        <FailedView message={project.error_message} projectId={project.id} />
+      )}
+    </div>
+  );
+}
+
+async function BoardView({ projectId }: { projectId: string }) {
+  const supabase = await createClient();
+  const base =
+    "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, boundary_flag, caption_x, caption_instagram, caption_youtube, caption_linkedin";
+  const withGuide = await supabase
+    .from("clips")
+    .select(`${base}, caption_hooks, caption_notes`)
+    .eq("project_id", projectId)
+    .order("candidate_index");
+  // Falls back if migration 0019 (caption_hooks/notes) isn't applied.
+  const clips = withGuide.error
+    ? (
+        await supabase
+          .from("clips")
+          .select(base)
+          .eq("project_id", projectId)
+          .order("candidate_index")
+      ).data
+    : withGuide.data;
+
+  if (!clips || clips.length === 0) {
+    return (
+      <div className="rounded-2xl border border-dashed border-zinc-800 p-12 text-center">
+        <p className="text-[15px] text-zinc-300">No clips came out of this episode.</p>
+        <p className="mt-1 text-sm text-zinc-500">
+          Try Options → Find clips again, or pick a longer clip length.
+        </p>
+      </div>
+    );
+  }
+
+  const [signedUrls, prefs] = await Promise.all([
+    getSignedUrlsForProject(projectId),
+    getPreferences(),
+  ]);
+
+  return (
+    <ClipsBoard
+      clips={clips as BoardClip[]}
+      projectId={projectId}
+      signedUrls={signedUrls}
+      defaultStyle={prefs.default_style}
+    />
+  );
+}
+
+function FailedView({
+  message,
+  projectId,
+}: {
+  message: string | null;
+  projectId: string;
+}) {
+  return (
+    <div className="mx-auto max-w-2xl rounded-2xl border border-red-900/60 bg-red-950/15 p-8">
+      <h2 className="text-lg font-semibold text-red-200">We couldn&rsquo;t finish this episode</h2>
+      <p className="mt-2 text-sm text-zinc-300">
+        Try again. The audio and transcript are saved when they got that far, so a retry usually costs only the AI step.
+      </p>
+      <div className="mt-5">
+        <ReanalyzeButton projectId={projectId} />
+      </div>
+      {message ? (
+        <details className="mt-6 text-xs text-zinc-500">
+          <summary className="cursor-pointer text-zinc-400">Technical details</summary>
+          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-zinc-400">{message}</pre>
+        </details>
+      ) : null}
+    </div>
+  );
+}

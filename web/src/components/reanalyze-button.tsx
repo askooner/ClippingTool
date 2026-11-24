@@ -21,8 +21,8 @@ export function ReanalyzeButton({ projectId }: { projectId: string }) {
 
   if (confirming) {
     return (
-      <div className="flex items-center gap-2 rounded-md border border-amber-700/60 bg-amber-950/40 px-3 py-1.5 text-xs text-amber-200">
-        <span>Delete current candidates and run analyze again?</span>
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-700/60 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+        <span>Replace the clips you haven&rsquo;t rendered?</span>
         <button
           type="button"
           disabled={busy}
@@ -43,7 +43,7 @@ export function ReanalyzeButton({ projectId }: { projectId: string }) {
           }}
           className="rounded bg-amber-500 px-2 py-0.5 font-medium text-black hover:bg-amber-400 disabled:opacity-50"
         >
-          {busy ? "Kicking…" : "Yes, re-analyze"}
+          {busy ? "Starting…" : "Yes, find clips again"}
         </button>
         <button
           type="button"
@@ -65,10 +65,10 @@ export function ReanalyzeButton({ projectId }: { projectId: string }) {
       <button
         type="button"
         onClick={() => setConfirming(true)}
-        className="rounded border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white"
+        className="inline-flex h-8 items-center rounded-lg border border-zinc-700 px-3 text-[13px] font-medium text-zinc-200 hover:border-zinc-500 hover:text-white"
         title="Delete current candidates and run a fresh analyze with the latest prompt + metadata."
       >
-        Re-analyze
+        Find clips again
       </button>
     </div>
   );
