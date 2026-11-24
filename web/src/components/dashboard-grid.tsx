@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { deleteProject, renameProject } from "@/app/actions/projects";
+import { projectStatus, TONE_OVERLAY } from "@/lib/status";
 
 export type DashProject = {
   id: string;
@@ -14,7 +15,8 @@ export type DashProject = {
   source_ref: string;
   thumbnail_url: string | null;
   created_at: string;
-  clips: Array<{ id: string; render_status: string }> | null;
+  analyze_stage_pct?: number | null;
+  clips: Array<{ id: string; render_status: string; selected?: boolean }> | null;
 };
 
 const FILTER_OPTIONS: Array<{
@@ -23,15 +25,21 @@ const FILTER_OPTIONS: Array<{
   match: (p: DashProject) => boolean;
 }> = [
   { value: "all", label: "All", match: () => true },
-  { value: "done", label: "Done", match: (p) => p.status === "done" },
+  {
+    value: "review",
+    label: "To review",
+    match: (p) => p.status === "awaiting_selection",
+  },
   {
     value: "active",
     label: "In progress",
     match: (p) =>
-      p.status === "analyzing" ||
-      p.status === "rendering" ||
-      p.status === "pending" ||
-      p.status === "awaiting_selection",
+      p.status === "analyzing" || p.status === "rendering" || p.status === "pending",
+  },
+  {
+    value: "ready",
+    label: "Has ready clips",
+    match: (p) => (p.clips ?? []).some((c) => c.render_status === "done"),
   },
   { value: "failed", label: "Failed", match: (p) => p.status === "failed" },
 ];
@@ -66,7 +74,7 @@ export function DashboardGrid({ projects }: { projects: DashProject[] }) {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search title or URL…"
+            placeholder="Search episodes…"
             className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 pl-9 text-sm text-white placeholder:text-zinc-600 focus:border-indigo-400 focus:outline-none"
           />
           <svg
@@ -119,9 +127,7 @@ export function DashboardGrid({ projects }: { projects: DashProject[] }) {
 function ProjectCard({ project }: { project: DashProject }) {
   const clips = project.clips ?? [];
   const total = clips.length;
-  const ready = clips.filter((c) => c.render_status === "done").length;
   const failed = clips.filter((c) => c.render_status === "failed").length;
-  const rendering = clips.filter((c) => c.render_status === "rendering").length;
   const [renaming, setRenaming] = useState(false);
   const [localTitle, setLocalTitle] = useState(friendlyTitle(project));
 
@@ -162,34 +168,13 @@ function ProjectCard({ project }: { project: DashProject }) {
       />
 
       <div className="absolute right-3 top-3 flex items-center gap-2">
-        <StatusPill status={project.status} />
+        <StatusPill project={project} />
         <ProjectMenu
           projectId={project.id}
           title={friendlyTitle(project)}
           onRename={() => setRenaming(true)}
         />
       </div>
-
-      {total > 0 ? (
-        <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
-          {ready > 0 ? (
-            <OverlayChip
-              label={`${ready} ready`}
-              className="bg-emerald-500/85 text-black"
-            />
-          ) : null}
-          {rendering > 0 ? (
-            <OverlayChip
-              label={`${rendering} rendering`}
-              className="bg-indigo-500/85 text-white"
-            />
-          ) : null}
-          <OverlayChip
-            label={`${total} clip${total === 1 ? "" : "s"}`}
-            className="bg-black/60 text-white/90 border border-white/15"
-          />
-        </div>
-      ) : null}
 
       <div className="flex flex-1 flex-col gap-2 p-4">
         <h2 className="line-clamp-2 text-base font-semibold leading-tight text-white group-hover:text-indigo-200">
@@ -201,36 +186,20 @@ function ProjectCard({ project }: { project: DashProject }) {
             <>
               <span aria-hidden>·</span>
               <span>
-                <span className="text-zinc-300">{total}</span> candidate
-                {total === 1 ? "" : "s"}
+                <span className="text-zinc-300">{total}</span> clip
+                {total === 1 ? "" : "s"} found
               </span>
             </>
           ) : null}
           {failed > 0 ? (
             <>
               <span aria-hidden>·</span>
-              <span className="text-red-400">{failed} failed</span>
+              <span className="text-red-400">{failed} render{failed === 1 ? "" : "s"} failed</span>
             </>
           ) : null}
         </div>
       </div>
     </Link>
-  );
-}
-
-function OverlayChip({
-  label,
-  className,
-}: {
-  label: string;
-  className: string;
-}) {
-  return (
-    <span
-      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold backdrop-blur ${className}`}
-    >
-      {label}
-    </span>
   );
 }
 
@@ -278,22 +247,17 @@ function Poster({
   );
 }
 
-function StatusPill({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    pending: "bg-zinc-900/90 text-zinc-300 border-zinc-700",
-    analyzing: "bg-indigo-500/90 text-white border-indigo-400",
-    awaiting_selection: "bg-amber-500/90 text-black border-amber-400",
-    rendering: "bg-indigo-500/90 text-white border-indigo-400",
-    done: "bg-emerald-500/90 text-black border-emerald-400",
-    failed: "bg-red-500/90 text-white border-red-400",
-  };
+function StatusPill({ project }: { project: DashProject }) {
+  const st = projectStatus(
+    project.status,
+    project.clips ?? [],
+    project.analyze_stage_pct,
+  );
   return (
     <span
-      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium capitalize shadow-sm backdrop-blur ${
-        styles[status] ?? "bg-zinc-900/90 text-zinc-300 border-zinc-700"
-      }`}
+      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm ${TONE_OVERLAY[st.tone]}`}
     >
-      {status.replace("_", " ")}
+      {st.label}
     </span>
   );
 }

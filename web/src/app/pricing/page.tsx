@@ -21,7 +21,7 @@ export default async function PricingPage() {
         <nav className="flex items-center gap-4 text-sm">
           {loggedIn ? (
             <Link
-              href="/dashboard"
+              href="/home"
               className="rounded-md bg-indigo-500 px-3 py-1.5 font-medium text-white hover:bg-indigo-400"
             >
               Dashboard
@@ -73,7 +73,7 @@ export default async function PricingPage() {
               "Feedback goes directly to the builder",
             ]}
             cta={loggedIn ? "Open dashboard" : "Request access"}
-            href={loggedIn ? "/dashboard" : "/signup"}
+            href={loggedIn ? "/home" : "/signup"}
           />
           <PlanCard
             name="Creator"

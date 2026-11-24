@@ -130,8 +130,8 @@ export async function analyzeIncoming(
     return { ok: false, projectId: project.id, error: res.error };
   }
 
-  revalidatePath("/incoming");
-  revalidatePath("/dashboard");
+  revalidatePath("/feeds");
+  revalidatePath("/library");
   return { ok: true, projectId: project.id };
 }
 
@@ -151,7 +151,7 @@ export async function skipIncoming(
     .eq("id", episodeId)
     .eq("user_id", user.id);
   if (error) return { ok: false, error: error.message };
-  revalidatePath("/incoming");
+  revalidatePath("/feeds");
   return { ok: true };
 }
 

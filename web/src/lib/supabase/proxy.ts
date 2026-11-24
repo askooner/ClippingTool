@@ -29,7 +29,15 @@ export async function updateSession(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
 
-  const protectedPrefixes = ["/dashboard", "/project"];
+  const protectedPrefixes = [
+    "/home",
+    "/library",
+    "/clips",
+    "/feeds",
+    "/settings",
+    "/project",
+    "/dashboard",
+  ];
   const isProtected = protectedPrefixes.some((p) => pathname.startsWith(p));
 
   if (isProtected && !user) {
@@ -41,7 +49,7 @@ export async function updateSession(request: NextRequest) {
 
   if (user && (pathname === "/login" || pathname === "/signup")) {
     const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
+    url.pathname = "/home";
     return NextResponse.redirect(url);
   }
 

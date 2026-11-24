@@ -101,7 +101,7 @@ export async function createProject(
     projectId = input.projectId;
   }
 
-  revalidatePath("/dashboard");
+  revalidatePath("/library");
   return { ok: true, projectId };
 }
 
@@ -532,7 +532,7 @@ export async function deleteProject(
     .eq("id", projectId);
   if (error) return { ok: false, error: error.message };
 
-  revalidatePath("/dashboard");
+  revalidatePath("/library");
   return { ok: true };
 }
 
@@ -560,7 +560,7 @@ export async function renameProject(
     .eq("user_id", user.id);
   if (error) return { ok: false, error: error.message };
 
-  revalidatePath("/dashboard");
+  revalidatePath("/library");
   revalidatePath(`/project/${projectId}`);
   return { ok: true };
 }
@@ -611,6 +611,24 @@ export async function retryRenderClip(
 
   revalidatePath(`/project/${clip.project_id}`);
   return { ok: true };
+}
+
+/**
+ * Record that a rendered clip was downloaded (for the Clips list).
+ * Best-effort: silently does nothing if migration 0020 isn't applied.
+ */
+export async function markClipDownloaded(clipId: string): Promise<void> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return;
+  await supabase
+    .from("clips")
+    .update({ downloaded_at: new Date().toISOString() })
+    .eq("id", clipId)
+    .eq("user_id", user.id);
+  revalidatePath("/clips");
 }
 
 /**
