@@ -12,7 +12,7 @@ export default async function LibraryPage() {
   const { data: projects } = await sb
     .from("projects")
     .select(
-      "id, title, status, source_kind, source_ref, thumbnail_url, created_at, analyze_stage_pct, clips(id, render_status, selected)",
+      "id, title, status, source_kind, source_ref, thumbnail_url, created_at, analyze_stage, analyze_stage_pct, analyze_stage_started_at, duration_secs, clips(id, render_status, selected)",
     )
     .order("created_at", { ascending: false })
     .limit(100);

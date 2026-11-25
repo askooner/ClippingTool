@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { overallProgress } from "@/lib/progress";
 import { projectStatus, TONE_OVERLAY } from "@/lib/status";
 
 export type EpisodeLite = {
@@ -9,14 +10,26 @@ export type EpisodeLite = {
   source_ref: string;
   thumbnail_url: string | null;
   created_at: string;
+  analyze_stage?: string | null;
   analyze_stage_pct?: number | null;
+  analyze_stage_started_at?: string | null;
+  duration_secs?: number | null;
   error_message?: string | null;
   clips: Array<{ id: string; render_status: string; selected?: boolean }> | null;
 };
 
 /** Compact episode card for Home's lists. Whole card is the link. */
 export function EpisodeCard({ p, hint }: { p: EpisodeLite; hint?: string }) {
-  const st = projectStatus(p.status, p.clips ?? [], p.analyze_stage_pct);
+  const pct =
+    p.status === "analyzing"
+      ? overallProgress({
+          stage: p.analyze_stage,
+          stagePct: p.analyze_stage_pct,
+          stageStartedAt: p.analyze_stage_started_at,
+          durationSecs: p.duration_secs,
+        })
+      : null;
+  const st = projectStatus(p.status, p.clips ?? [], pct);
   return (
     <Link
       href={`/project/${p.id}`}
@@ -33,9 +46,9 @@ export function EpisodeCard({ p, hint }: { p: EpisodeLite; hint?: string }) {
         >
           {st.label}
         </span>
-        {p.status === "analyzing" && p.analyze_stage_pct ? (
+        {pct ? (
           <div className="absolute inset-x-0 bottom-0 h-1 bg-black/50">
-            <div className="h-full bg-indigo-400" style={{ width: `${p.analyze_stage_pct}%` }} />
+            <div className="h-full bg-indigo-400" style={{ width: `${pct}%` }} />
           </div>
         ) : null}
       </div>

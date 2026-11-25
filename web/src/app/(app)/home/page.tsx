@@ -12,7 +12,7 @@ export default async function HomePage() {
     sb
       .from("projects")
       .select(
-        "id, title, status, source_ref, thumbnail_url, created_at, analyze_stage_pct, error_message, clips(id, render_status, selected)",
+        "id, title, status, source_ref, thumbnail_url, created_at, analyze_stage, analyze_stage_pct, analyze_stage_started_at, duration_secs, error_message, clips(id, render_status, selected)",
       )
       .order("created_at", { ascending: false })
       .limit(40),

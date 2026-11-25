@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { deleteProject, renameProject } from "@/app/actions/projects";
+import { overallProgress } from "@/lib/progress";
 import { projectStatus, TONE_OVERLAY } from "@/lib/status";
 
 export type DashProject = {
@@ -15,7 +16,10 @@ export type DashProject = {
   source_ref: string;
   thumbnail_url: string | null;
   created_at: string;
+  analyze_stage?: string | null;
   analyze_stage_pct?: number | null;
+  analyze_stage_started_at?: string | null;
+  duration_secs?: number | null;
   clips: Array<{ id: string; render_status: string; selected?: boolean }> | null;
 };
 
@@ -251,7 +255,14 @@ function StatusPill({ project }: { project: DashProject }) {
   const st = projectStatus(
     project.status,
     project.clips ?? [],
-    project.analyze_stage_pct,
+    project.status === "analyzing"
+      ? overallProgress({
+          stage: project.analyze_stage,
+          stagePct: project.analyze_stage_pct,
+          stageStartedAt: project.analyze_stage_started_at,
+          durationSecs: project.duration_secs,
+        })
+      : null,
   );
   return (
     <span

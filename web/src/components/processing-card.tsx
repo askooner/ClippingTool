@@ -2,29 +2,19 @@
 
 import { useEffect, useState } from "react";
 
-type StageKey = "fetching" | "transcribing" | "reasoning" | "captions";
-
-const STEPS: Array<{
-  key: StageKey;
-  label: string;
-  doing: string;
-  share: number; // share of total time, for the overall bar
-  expectedSec: number; // for a creeping bar when the worker sends no %
-}> = [
-  { key: "fetching", label: "Audio", doing: "Getting the audio", share: 0.1, expectedSec: 90 },
-  { key: "transcribing", label: "Transcript", doing: "Transcribing", share: 0.55, expectedSec: 300 },
-  { key: "reasoning", label: "Clips", doing: "Finding the best moments", share: 0.15, expectedSec: 90 },
-  { key: "captions", label: "Captions", doing: "Writing captions", share: 0.2, expectedSec: 120 },
-];
+import { overallProgress, stepIndex, STEPS } from "@/lib/progress";
 
 /**
- * The pasted video stays the centerpiece while it's processed: the
- * card shows what's happening in named steps and says you can leave.
+ * The pasted video stays the centerpiece while it's processed: one
+ * overall percentage that only moves forward, named steps, and a note
+ * that you can leave.
  */
 export function ProcessingCard({
+  projectId,
   status,
   stage,
   stagePct,
+  stageStartedAt,
   startedAt,
   durationSecs,
   title,
@@ -32,9 +22,11 @@ export function ProcessingCard({
   sourceLabel,
   footer,
 }: {
+  projectId: string;
   status: string;
   stage: string | null;
   stagePct: number;
+  stageStartedAt: string | null;
   startedAt: string | null;
   durationSecs: number | null;
   title: string;
@@ -48,38 +40,56 @@ export function ProcessingCard({
     return () => clearInterval(id);
   }, []);
 
-  const [stageStarts, setStageStarts] = useState<Record<string, number>>({});
+  // Older rows (before stage timestamps existed): fall back to when
+  // this page first saw the stage.
+  const [seenAt, setSeenAt] = useState<Record<string, string>>({});
   useEffect(() => {
-    if (!stage) return;
-    setStageStarts((prev) => (prev[stage] ? prev : { ...prev, [stage]: Date.now() }));
-  }, [stage]);
+    if (!stage || stageStartedAt) return;
+    setSeenAt((prev) => (prev[stage] ? prev : { ...prev, [stage]: new Date().toISOString() }));
+  }, [stage, stageStartedAt]);
 
-  const current = STEPS.findIndex((s) => s.key === stage);
+  const computed = overallProgress({
+    stage,
+    stagePct,
+    stageStartedAt: stageStartedAt ?? (stage ? seenAt[stage] : null),
+    durationSecs,
+    now,
+  });
+
+  // Never move backwards, including after leaving and coming back.
+  const key = `clipengine.progress.${projectId}`;
+  const [floor, setFloor] = useState(0);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(key) || "null") as
+        | { run: string | null; pct: number }
+        | null;
+      if (saved && saved.run === startedAt) setFloor(saved.pct);
+    } catch {
+      /* storage blocked */
+    }
+  }, [key, startedAt]);
+  const pct = status === "pending" ? 1 : Math.max(floor, computed);
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(key, JSON.stringify({ run: startedAt, pct }));
+    } catch {
+      /* storage blocked */
+    }
+  }, [key, startedAt, pct]);
+
+  const current = stepIndex(stage);
   const step = current >= 0 ? STEPS[current] : null;
-  const inStageSec = stage && stageStarts[stage] ? (now - stageStarts[stage]) / 1000 : 0;
-  const stageFrac = step
-    ? stagePct > 0
-      ? Math.min(0.99, stagePct / 100)
-      : Math.min(0.9, inStageSec / step.expectedSec)
-    : 0;
-  let overall = 0.02;
-  if (step) {
-    overall = 0;
-    for (let i = 0; i < current; i++) overall += STEPS[i].share;
-    overall += step.share * stageFrac;
-  }
-  const overallPct = Math.max(2, Math.round(overall * 100));
 
   const startedMs = startedAt ? new Date(startedAt).getTime() : null;
   const elapsed = startedMs ? Math.max(0, Math.floor((now - startedMs) / 1000)) : 0;
-  // Whisper runs ~6× realtime on the T4; captions add about 2 min.
-  const totalEst = durationSecs ? Math.round(durationSecs / 6 + 180) : null;
-  const left = totalEst ? Math.max(30, totalEst - elapsed) : null;
-
-  const heading =
-    status === "pending" || !step
-      ? "Starting up"
-      : `${step.doing}${stagePct > 0 || inStageSec > 3 ? ` · ${Math.round(stageFrac * 100)}%` : ""}`;
+  // Estimate the rest from progress so far, once there's enough signal.
+  const left =
+    pct >= 8 && elapsed > 30
+      ? Math.max(20, Math.round((elapsed * (100 - pct)) / pct))
+      : durationSecs
+        ? Math.round(durationSecs / 6 + 180)
+        : null;
 
   return (
     <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6">
@@ -95,7 +105,7 @@ export function ProcessingCard({
           <div className="line-clamp-2 text-lg font-semibold leading-snug">{title}</div>
           <div className="flex flex-wrap gap-2 text-xs text-zinc-400">
             {durationSecs ? (
-              <span className="rounded-full bg-zinc-900 px-2.5 py-1">{formatClock(durationSecs)}</span>
+              <span className="rounded-full bg-zinc-900 px-2.5 py-1">{formatClock(durationSecs)} of video</span>
             ) : null}
             {elapsed > 0 ? (
               <span className="rounded-full bg-zinc-900 px-2.5 py-1">Running {formatDuration(elapsed)}</span>
@@ -106,7 +116,8 @@ export function ProcessingCard({
 
       <div className="mt-6 flex flex-wrap items-baseline justify-between gap-2">
         <div className="text-[15px] font-semibold" aria-live="polite">
-          {heading}
+          {status === "pending" || !step ? "Starting up" : step.doing}
+          <span className="ml-2 font-normal tabular-nums text-zinc-400">{pct}%</span>
         </div>
         <div className="text-[13px] text-zinc-500">
           {left ? `About ${formatDuration(left)} left` : "Usually 6–10 minutes for an hour of video"}
@@ -115,13 +126,13 @@ export function ProcessingCard({
       <div
         className="mt-3 h-2 overflow-hidden rounded-full bg-zinc-900"
         role="progressbar"
-        aria-valuenow={overallPct}
+        aria-valuenow={pct}
         aria-valuemin={0}
         aria-valuemax={100}
       >
         <div
           className="h-full rounded-full bg-indigo-500 transition-[width] duration-700"
-          style={{ width: `${overallPct}%` }}
+          style={{ width: `${pct}%` }}
         />
       </div>
       <ol className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -161,7 +172,7 @@ export function ProcessingCard({
 
 function formatDuration(sec: number): string {
   if (sec < 60) return `${sec}s`;
-  const m = Math.floor(sec / 60);
+  const m = Math.round(sec / 60);
   if (m < 60) return `${m} min`;
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }

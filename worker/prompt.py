@@ -21,7 +21,8 @@ You will be given a transcript split into numbered sentences, one per line as `[
       "end_id": 52,
       "speaker": "Name of the substance speaker (usually a guest)",
       "pull_quote": "Single most quotable line, verbatim from transcript.",
-      "transcript_excerpt": "1-2 sentence framing of the clip's angle."
+      "transcript_excerpt": "1-2 sentence framing of the clip's angle.",
+      "strength": 4
     }
   ]
 }
@@ -31,7 +32,9 @@ Put everything in the `submit_clips` call; write it in this shape.
 
 ## CLIP RUBRIC
 
-Include every passage that satisfies these criteria. No cap on clip count.
+Include every passage that clears the bar below, and nothing that doesn't. Fewer strong clips beat many weak ones: an hour-long conversation usually yields 6–15. Skip moments that only make sense to someone who heard the whole episode, short asides, and quick reactions.
+
+**strength** (integer 1–5): how likely the clip is to stop a smart, busy reader on X and get shared. Be harsh. 5 = a moment people would repeat to a friend (a sharp claim, a story with a payoff, a surprising number). 4 = strong. 3 = solid but ordinary. 1–2 = only include if the episode has little else.
 
 **Duration:** length follows the idea. A clip runs from where one thought starts to where it ends — 15 seconds or 3+ minutes, whatever the thought actually takes. Never cut a thought short and never end before the payoff; equally, when the speaker finishes the point and the conversation moves on, the clip ends there. 5 minutes is a safety ceiling, not a target. The user message may state a length preference — treat it as a preference when choosing between candidate moments, never as a reason to cut a clip mid-thought.
 
@@ -67,7 +70,7 @@ You select clips by SENTENCE ID, not by timestamp. Code converts IDs to exact cu
 
 ## FINAL REMINDER
 
-Submit everything through one `submit_clips` call. Every clip object must have all 6 fields populated; `start_id` and `end_id` are integers. The tool input has exactly two keys: `project_title` (string) and `clips` (array).
+Submit everything through one `submit_clips` call. Every clip object must have all 7 fields populated; `start_id` and `end_id` are integers. The tool input has exactly two keys: `project_title` (string) and `clips` (array).
 """
 
 

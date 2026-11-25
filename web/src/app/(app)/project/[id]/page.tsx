@@ -13,6 +13,7 @@ import { ReanalyzeButton } from "@/components/reanalyze-button";
 import { RetryAnalyzeButton } from "@/components/retry-analyze-button";
 import { ShortcutsHelp } from "@/components/shortcuts-help";
 import type { ClipLengthPref } from "@/lib/clip-limits";
+import { overallProgress } from "@/lib/progress";
 import { projectStatus, TONE_CLASSES } from "@/lib/status";
 import { createClient } from "@/lib/supabase/server";
 
@@ -35,7 +36,16 @@ export default async function ProjectPage({
     .from("clips")
     .select("id, render_status, selected")
     .eq("project_id", id);
-  const st = projectStatus(project.status, clipStates ?? [], project.analyze_stage_pct);
+  const st = projectStatus(
+    project.status,
+    clipStates ?? [],
+    overallProgress({
+      stage: project.analyze_stage,
+      stagePct: project.analyze_stage_pct,
+      stageStartedAt: project.analyze_stage_started_at,
+      durationSecs: project.duration_secs,
+    }),
+  );
   const processing = project.status === "pending" || project.status === "analyzing";
   const showBoard =
     project.status === "awaiting_selection" ||
@@ -77,6 +87,8 @@ export default async function ProjectPage({
       {processing ? (
         <div className="mx-auto max-w-3xl">
           <ProcessingCard
+            projectId={project.id}
+            stageStartedAt={project.analyze_stage_started_at ?? null}
             status={project.status}
             stage={project.analyze_stage ?? null}
             stagePct={project.analyze_stage_pct ?? 0}
@@ -112,7 +124,7 @@ async function BoardView({ projectId }: { projectId: string }) {
     "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, boundary_flag, caption_x, caption_instagram, caption_youtube, caption_linkedin";
   const withGuide = await supabase
     .from("clips")
-    .select(`${base}, caption_hooks, caption_notes`)
+    .select(`${base}, caption_hooks, caption_notes, score`)
     .eq("project_id", projectId)
     .order("candidate_index");
   // Falls back if migration 0019 (caption_hooks/notes) isn't applied.

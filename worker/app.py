@@ -229,10 +229,9 @@ def analyze_project(project_id: str) -> dict:
         _set_project_status(sb, project_id, "analyzing")
         sb.table("projects").update({
             "analyze_started_at": _now_iso(),
-            "analyze_stage": "fetching",
-            "analyze_stage_pct": 0,
             "error_message": None,
         }).eq("id", project_id).execute()
+        _set_stage(sb, project_id, "fetching")
         print(f"[{project_id}] status -> analyzing")
     except Exception as e:
         import traceback
@@ -247,6 +246,12 @@ def analyze_project(project_id: str) -> dict:
 
             duration_secs = _probe_duration(source_path)
             print(f"[{project_id}] duration: {duration_secs:.1f}s")
+            # Save the length now so the progress card can estimate
+            # time left from the start, not only once analyze is done.
+            try:
+                sb.table("projects").update({"duration_secs": int(duration_secs)}).eq("id", project_id).execute()
+            except Exception as e:
+                print(f"[{project_id}] early duration save failed: {e}", flush=True)
 
             # Extract a poster frame for upload projects (URL projects
             # already have YouTube's thumbnail from oEmbed at create
@@ -269,10 +274,7 @@ def analyze_project(project_id: str) -> dict:
                     "analyze_stage_pct": int(pct * 100),
                 }).eq("id", project_id).execute()
 
-            sb.table("projects").update({
-                "analyze_stage": "transcribing",
-                "analyze_stage_pct": 0,
-            }).eq("id", project_id).execute()
+            _set_stage(sb, project_id, "transcribing")
             segments, words = _transcribe_full_cached(
                 project_id,
                 source_path,
@@ -287,10 +289,7 @@ def analyze_project(project_id: str) -> dict:
                 f"{len(segments)} segments · {len(sentences)} sentences"
             )
 
-            sb.table("projects").update({
-                "analyze_stage": "reasoning",
-                "analyze_stage_pct": 0,
-            }).eq("id", project_id).execute()
+            _set_stage(sb, project_id, "reasoning")
             speakers_note = _format_speakers(project.get("speakers"))
             # Feed Claude everything we can know about the source
             # BEFORE calling it. For URL projects, pull full YouTube
@@ -348,10 +347,7 @@ def analyze_project(project_id: str) -> dict:
 
             # Captions are written per clip AFTER boundaries are final,
             # so every quote comes from the exact range that renders.
-            sb.table("projects").update({
-                "analyze_stage": "captions",
-                "analyze_stage_pct": 0,
-            }).eq("id", project_id).execute()
+            _set_stage(sb, project_id, "captions")
 
             def _on_caption_progress(done: int, total: int) -> None:
                 try:
@@ -638,6 +634,23 @@ def _fetch_clip(sb, clip_id: str) -> dict:
     if not res.data:
         raise RuntimeError(f"Clip {clip_id} not found")
     return res.data
+
+
+def _set_stage(sb, project_id: str, stage: str) -> None:
+    """Move analyze to a new stage and stamp when it began (server
+    clock), so the UI's estimate survives leaving and reopening."""
+    payload = {
+        "analyze_stage": stage,
+        "analyze_stage_pct": 0,
+        "analyze_stage_started_at": _now_iso(),
+    }
+    try:
+        sb.table("projects").update(payload).eq("id", project_id).execute()
+    except Exception as e:
+        if "analyze_stage_started_at" not in repr(e):
+            raise
+        payload.pop("analyze_stage_started_at")  # migration 0021 not applied
+        sb.table("projects").update(payload).eq("id", project_id).execute()
 
 
 def _set_project_status(sb, project_id: str, status: str, error_message: str | None = None):
@@ -1755,10 +1768,11 @@ CLIPS_TOOL = {
                         "speaker": {"type": "string"},
                         "pull_quote": {"type": "string"},
                         "transcript_excerpt": {"type": "string"},
+                        "strength": {"type": "integer"},
                     },
                     "required": [
                         "title", "start_id", "end_id", "speaker",
-                        "pull_quote", "transcript_excerpt",
+                        "pull_quote", "transcript_excerpt", "strength",
                     ],
                     "additionalProperties": False,
                 },
@@ -1768,6 +1782,14 @@ CLIPS_TOOL = {
         "additionalProperties": False,
     },
 }
+
+
+def _clamp_score(v: Any) -> int | None:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return max(1, min(5, n))
 
 
 def _clip_sentences(c: dict, sentences: list[dict]) -> list[dict]:
@@ -1959,6 +1981,7 @@ def _insert_clips(
             "pull_quote": c.get("pull_quote") or None,
             "caption_x": c.get("caption_x") or None,
             "caption_hooks": c.get("caption_hooks") or None,
+            "score": _clamp_score(c.get("strength")),
             "caption_notes": c.get("caption_notes") or None,
             "transcript_raw": raw or None,
             # Sentence-level timings make the candidate preview's live
@@ -1976,12 +1999,13 @@ def _insert_clips(
     except Exception as e:
         # Migration 0019 not applied yet: keep the captions, drop the
         # hook/check columns rather than lose the whole analyze.
-        if "caption_hooks" not in repr(e) and "caption_notes" not in repr(e):
+        missing = [k for k in ("caption_hooks", "caption_notes", "score") if k in repr(e)]
+        if not missing:
             raise
-        print(f"[clips] caption_hooks/notes columns missing; inserting without them", flush=True)
+        print(f"[clips] columns missing ({missing}); inserting without them", flush=True)
         for r in rows:
-            r.pop("caption_hooks", None)
-            r.pop("caption_notes", None)
+            for k in missing:
+                r.pop(k, None)
         sb.table("clips").insert(rows).execute()
 
 

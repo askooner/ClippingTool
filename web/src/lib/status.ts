@@ -30,7 +30,7 @@ type ClipLite = { render_status: string; selected?: boolean };
 export function projectStatus(
   status: string,
   clips: ClipLite[] = [],
-  stagePct?: number | null,
+  overallPct?: number | null,
 ): { label: string; tone: Tone } {
   const total = clips.length;
   const ready = clips.filter((c) => c.render_status === "done").length;
@@ -42,7 +42,7 @@ export function projectStatus(
       return { label: "Starting…", tone: "work" };
     case "analyzing":
       return {
-        label: stagePct ? `Finding clips · ${stagePct}%` : "Finding clips…",
+        label: overallPct ? `Finding clips · ${overallPct}%` : "Finding clips…",
         tone: "work",
       };
     case "rendering":
