@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -64,6 +65,7 @@ heavy_image = (
         # Deno gives yt-dlp a JS runtime — needed for newer YouTube extractors.
         "curl -fsSL https://deno.land/install.sh | sh",
         "ln -sf /root/.deno/bin/deno /usr/local/bin/deno",
+        "deno --version",  # also busts the layer so a fresh deno installs
         # Install Anton (Impact-like reels/shorts caption font). The
         # other font options in the UI ("inter"/"sans-bold"/"sans")
         # resolve to fonts already provided by fonts-liberation2 +
@@ -81,7 +83,11 @@ heavy_image = (
         # stable releases — dev builds (dev0 suffix) aren't
         # available here, so this pin has to stay at the latest
         # stable that actually exists on the mirror.
-        "yt-dlp>=2026.8.19",
+        # [default] bundles yt-dlp-ejs, the YouTube challenge solver
+        # matched to this yt-dlp version. The remote GitHub solver
+        # drifted out of sync with deno and crashed, leaving downloads
+        # throttled until they timed out.
+        "yt-dlp[default]>=2026.8.19",
         "anthropic>=0.75.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
@@ -141,6 +147,12 @@ def start_render(payload: dict) -> dict:
     clips = res.data or []
     if not clips:
         return {"project_id": project_id, "spawned": 0}
+
+    # Mark them rendering at dispatch, so "selected + pending" only ever
+    # means "ticked, not sent yet" and never looks like queued work.
+    sb.table("clips").update({"render_status": "rendering"}).in_(
+        "id", [r["id"] for r in clips]
+    ).execute()
 
     call_ids = []
     for row in clips:
@@ -676,7 +688,9 @@ def _maybe_finalize_project(sb, project_id: str) -> None:
     rows = res.data or []
     if not rows:
         return
-    if any(r["render_status"] in ("pending", "rendering") for r in rows):
+    # Only in-flight renders hold the project open. A clip ticked while
+    # another rendered is "pending" and must not keep it "rendering".
+    if any(r["render_status"] == "rendering" for r in rows):
         return
     sb.table("projects").update(
         {"status": "done", "updated_at": _now_iso()}
@@ -886,7 +900,6 @@ def _yt_dlp_download(url: str, out: Path) -> None:
         "(KHTML, like Gecko) Version/17.5 Safari/605.1.15",
         # Enable the EJS challenge solver — needed to bypass YouTube's newer
         # JS challenges. Uses the deno runtime we installed in the image.
-        "--remote-components", "ejs:github",
         "--no-check-certificate",
         "--retries", "3",
         "-f",
@@ -951,9 +964,12 @@ def _yt_dlp_base_args() -> list[str]:
         "--extractor-args",
         "youtube:player_client=web_safari,default,tv,ios,mweb,web_creator;formats=missing_pot",
         "--user-agent", _YTDLP_UA,
-        "--remote-components", "ejs:github",
         "--no-check-certificate",
-        "--retries", "3",
+        # The residential proxy drops tunnels now and then (502s, read
+        # timeouts). Ride those out instead of failing the render.
+        "--retries", "10",
+        "--fragment-retries", "10",
+        "--socket-timeout", "30",
     ]
 
 
@@ -1065,7 +1081,19 @@ def _yt_dlp_video_full(url: str, out: Path) -> None:
         "-o", str(out),
     ]
     print(f"[dl] yt-dlp FULL VIDEO → {out.name} (may take 5-15 min)", flush=True)
-    _yt_dlp_run(args, url, timeout=30 * 60)
+    # Whole-run retries resume the .part files (same output path), so a
+    # dropped proxy tunnel costs a reconnect, not the bytes so far. Each
+    # retry also gets a fresh residential IP.
+    attempts = 4
+    for i in range(1, attempts + 1):
+        try:
+            _yt_dlp_run(args, url, timeout=30 * 60)
+            return
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            if i == attempts:
+                raise
+            print(f"[dl] full video attempt {i} failed ({e}); resuming", flush=True)
+            time.sleep(5 * i)
 
 
 def _yt_dlp_audio_only(url: str, out: Path) -> None:

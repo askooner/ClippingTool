@@ -34,9 +34,7 @@ export function projectStatus(
 ): { label: string; tone: Tone } {
   const total = clips.length;
   const ready = clips.filter((c) => c.render_status === "done").length;
-  const rendering = clips.filter(
-    (c) => c.render_status === "rendering" || (c.render_status === "pending" && c.selected),
-  ).length;
+  const rendering = clips.filter((c) => c.render_status === "rendering").length;
   switch (status) {
     case "pending":
       return { label: "Starting…", tone: "work" };

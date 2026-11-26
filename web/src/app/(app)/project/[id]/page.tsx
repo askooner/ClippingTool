@@ -171,11 +171,30 @@ function FailedView({
   message: string | null;
   projectId: string;
 }) {
+  // Out of Anthropic credits isn't a glitch, and retrying won't help.
+  const noCredits = /credit balance is too low/i.test(message ?? "");
   return (
     <div className="mx-auto max-w-2xl rounded-2xl border border-red-900/60 bg-red-950/15 p-8">
-      <h2 className="text-lg font-semibold text-red-200">We couldn&rsquo;t finish this episode</h2>
+      <h2 className="text-lg font-semibold text-red-200">
+        {noCredits ? "Your Anthropic credits ran out" : <>We couldn&rsquo;t finish this episode</>}
+      </h2>
       <p className="mt-2 text-sm text-zinc-300">
-        Try again. The audio and transcript are saved when they got that far, so a retry usually costs only the AI step.
+        {noCredits ? (
+          <>
+            The AI step needs Anthropic API credits.{" "}
+            <a
+              href="https://console.anthropic.com/settings/billing"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-white underline underline-offset-2"
+            >
+              Add credits
+            </a>
+            , then press Find clips again. The audio and transcript are saved, so you only pay for the AI step.
+          </>
+        ) : (
+          "Try again. The audio and transcript are saved when they got that far, so a retry usually costs only the AI step."
+        )}
       </p>
       <div className="mt-5">
         <ReanalyzeButton projectId={projectId} />

@@ -261,7 +261,7 @@ export function ClipsBoard({
     setClips((prev) =>
       prev.map((c) =>
         c.selected && c.render_status !== "done"
-          ? { ...c, render_status: "pending" }
+          ? { ...c, render_status: "rendering" }
           : c,
       ),
     );
@@ -717,7 +717,9 @@ const ClipRow = forwardRef<
   }
 >(function ClipRow({ clip, active, dim, showSpeaker, onPick, onToggle, disabled }, ref) {
   const busy = clip.render_status === "rendering";
-  const queued = clip.render_status === "pending" && clip.selected && !busy;
+  // Ticked clips are also "pending"; only call it queued while a
+  // render request is actually in flight.
+  const queued = clip.render_status === "pending" && clip.selected && disabled;
   const st = clipStatus(clip);
   const noCaption = !(clip.caption_x ?? "").trim();
   const duration = clip.end_seconds - clip.start_seconds;
