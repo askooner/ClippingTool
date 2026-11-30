@@ -57,7 +57,7 @@ export default async function ProjectPage({
     project.source_kind === "youtube_url" ? "YouTube" : "Uploaded file";
 
   return (
-    <div data-register="quiet" className="mx-auto w-full max-w-[1280px] px-4 pb-6 pt-6 sm:px-8 sm:pt-8">
+    <div data-register="quiet" className="isolate mx-auto w-full max-w-[1280px] px-4 pb-6 pt-6 sm:px-8 sm:pt-8">
       <AutoPoller status={project.status} />
 
       <FilmEdge />
@@ -112,7 +112,7 @@ export default async function ProjectPage({
         </div>
       ) : showBoard ? (
         <Suspense fallback={<BoardSkeleton />}>
-          <BoardView projectId={project.id} />
+          <BoardView projectId={project.id} episodeTitle={project.title ?? null} />
         </Suspense>
       ) : (
         <FailedView message={project.error_message} projectId={project.id} />
@@ -144,7 +144,7 @@ function BoardSkeleton() {
   );
 }
 
-async function BoardView({ projectId }: { projectId: string }) {
+async function BoardView({ projectId, episodeTitle }: { projectId: string; episodeTitle?: string | null }) {
   const supabase = await createClient();
   const base =
     "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, boundary_flag, caption_x, caption_instagram, caption_youtube, caption_linkedin";
@@ -186,6 +186,7 @@ async function BoardView({ projectId }: { projectId: string }) {
       projectId={projectId}
       signedUrls={signedUrls}
       defaultStyle={prefs.default_style}
+      episodeTitle={episodeTitle ?? null}
     />
   );
 }

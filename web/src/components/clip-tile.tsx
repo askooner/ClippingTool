@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { markClipDownloaded } from "@/app/actions/projects";
+import { PencilMark } from "@/components/mono/pencil-mark";
 import { ratioOf } from "@/lib/aspect";
 
 export type ClipTileData = {
@@ -92,7 +93,11 @@ export function ClipTile({
   }
 
   return (
-    <div className="group flex min-w-0 flex-col gap-2">
+    <div className={`group relative flex min-w-0 flex-col gap-2 ${fresh ? "ce-arrive" : ""}`}>
+      {fresh ? (
+        // Just turned Ready while you watched: colour, then the mark.
+        <PencilMark className="pointer-events-none absolute -inset-3 z-10 h-[calc(100%+24px)] w-[calc(100%+24px)] text-ce-ink" />
+      ) : null}
       <Link
         href={href}
         onClick={openHere}

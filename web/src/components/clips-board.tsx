@@ -24,6 +24,7 @@ import {
 } from "@/app/actions/projects";
 import { ClipPreview } from "@/components/clip-preview";
 import { ClipTile } from "@/components/clip-tile";
+import { PencilMark } from "@/components/mono/pencil-mark";
 import {
   DEFAULT_STYLE,
   StylePanel,
@@ -92,11 +93,13 @@ export function ClipsBoard({
   projectId,
   signedUrls,
   defaultStyle,
+  episodeTitle,
 }: {
   clips: BoardClip[];
   projectId: string;
   signedUrls: Record<string, string>;
   defaultStyle?: RenderStyle | null;
+  episodeTitle?: string | null;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -347,6 +350,7 @@ export function ClipsBoard({
       <div data-register="working">
       <ClipEditor
         key={focused.id}
+        episodeTitle={episodeTitle ?? null}
         clip={focused}
         index={idx}
         total={clips.length}
@@ -1119,6 +1123,7 @@ function RenderBar({
 type Tab = "caption" | "style" | "transcript";
 
 function ClipEditor({
+  episodeTitle,
   clip,
   index,
   total,
@@ -1136,6 +1141,7 @@ function ClipEditor({
   onRendered,
   disabled,
 }: {
+  episodeTitle?: string | null;
   clip: BoardClip;
   index: number;
   total: number;
@@ -1155,6 +1161,9 @@ function ClipEditor({
 }) {
   const [tab, setTab] = useState<Tab>("caption");
   const rendered = clip.render_status === "done";
+  // A finished clip opens loud (the payoff). Editing switches to the
+  // working layout below: same components, same handlers.
+  const [editing, setEditing] = useState(false);
   const busy = clip.render_status === "rendering";
   const duration = clip.end_seconds - clip.start_seconds;
   const ownStyle = rendered || (clip.style_locked && !!clip.caption_style);
@@ -1187,6 +1196,34 @@ function ClipEditor({
     { key: "style", label: "Style" },
     { key: "transcript", label: "Transcript" },
   ];
+
+  if (rendered && !editing) {
+    return (
+      <LoudClip
+        clip={clip}
+        episodeTitle={episodeTitle ?? null}
+        videoUrl={videoUrl}
+        aspect={effectiveStyle.aspect_ratio}
+        index={index}
+        total={total}
+        prevId={prevId}
+        nextId={nextId}
+        onOpen={onOpen}
+        onEdit={() => setEditing(true)}
+        actions={
+          <ClipActions
+            clip={clip}
+            videoUrl={videoUrl}
+            busy={busy}
+            changed={changed}
+            onToggle={onToggle}
+            onRendered={onRendered}
+            disabled={disabled}
+          />
+        }
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -1363,6 +1400,112 @@ function ClipEditor({
               rawTranscript={clip.transcript_raw}
             />
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ratioNum(aspect: string): number {
+  const [w, h] = aspect.split(":").map(Number);
+  return w > 0 && h > 0 ? w / h : 9 / 16;
+}
+
+/** Mark draws once per clip per page view (no storage). */
+const drawnMarks = new Set<string>();
+
+/**
+ * The loud register: a finished clip, ready to post. Footage fills the
+ * screen (darkened only, kept sharp), display type, the mark draws in.
+ */
+function LoudClip({
+  clip,
+  episodeTitle,
+  videoUrl,
+  aspect,
+  index,
+  total,
+  prevId,
+  nextId,
+  onOpen,
+  onEdit,
+  actions,
+}: {
+  clip: BoardClip;
+  episodeTitle: string | null;
+  videoUrl: string | undefined;
+  aspect: string;
+  index: number;
+  total: number;
+  prevId: string | null;
+  nextId: string | null;
+  onOpen: (id: string | null) => void;
+  onEdit: () => void;
+  actions: React.ReactNode;
+}) {
+  const [draw] = useState(() => !drawnMarks.has(clip.id));
+  useEffect(() => {
+    drawnMarks.add(clip.id);
+  }, [clip.id]);
+  const duration = clip.end_seconds - clip.start_seconds;
+  const ratio = ratioOf(aspect);
+
+  return (
+    <div data-register="loud" className="relative">
+      {/* Background: the clip itself, darkened. */}
+      <div aria-hidden className="pointer-events-none fixed inset-y-0 left-0 right-0 -z-10 overflow-hidden lg:left-[232px]">
+        {videoUrl ? (
+          <video src={`${videoUrl}#t=1`} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+        ) : null}
+        <div className="absolute inset-0 bg-black/55" />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button type="button" onClick={() => onOpen(null)} className={btn.secondaryS}>
+          ← All clips
+        </button>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[12px] tabular-nums text-ce-ink-2">
+            {index + 1} / {total}
+          </span>
+          <button type="button" onClick={() => prevId && onOpen(prevId)} disabled={!prevId} className={btn.secondaryS} aria-label="Previous clip">
+            ↑ Prev
+          </button>
+          <button type="button" onClick={() => nextId && onOpen(nextId)} disabled={!nextId} className={btn.secondaryS} aria-label="Next clip">
+            ↓ Next
+          </button>
+        </div>
+      </div>
+
+      <div className="ce-loud-grid mt-8">
+        <div className="ce-loud-copy flex min-w-0 flex-col gap-5">
+          <div className="ce-meta text-ce-ink">
+            ■ Ready · <span className="tabular-nums">{formatClock(duration)}</span> · {aspect}
+          </div>
+          <h2 className="ce-display ce-title line-clamp-3 text-ce-ink">{clip.title}</h2>
+          {episodeTitle ? <p className="text-[14px] text-ce-ink-2">{episodeTitle}</p> : null}
+          <div className="flex flex-col gap-3">
+            {actions}
+            <button type="button" onClick={onEdit} className={`${btn.secondaryM} self-start`}>
+              Edit trim, caption, style
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="ce-loud-player relative mx-auto"
+          // True shape, as tall as min(80dvh, 760px) allows without
+          // overflowing its column (a 16:9 render gets a wider, shorter box).
+          style={{ aspectRatio: ratio, ["--ce-ratio" as string]: ratioNum(aspect) }}
+        >
+          {videoUrl ? (
+            <VideoPlayer src={videoUrl} />
+          ) : (
+            <div className="flex h-full items-center justify-center rounded-[3px] bg-ce-surface-2 text-xs text-ce-ink-2">
+              Preview unavailable. Reload the page.
+            </div>
+          )}
+          <PencilMark className={`absolute -inset-5 h-[calc(100%+40px)] w-[calc(100%+40px)] text-ce-ink ${draw ? "" : "ce-mark-static"}`} />
         </div>
       </div>
     </div>
