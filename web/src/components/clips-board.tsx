@@ -965,6 +965,23 @@ function RenderBar({
 }) {
   const [styleOpen, setStyleOpen] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
+  // Style popover: anchored to its button; Esc or an outside click closes it.
+  const styleRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!styleOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setStyleOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (styleRef.current && !styleRef.current.contains(e.target as Node)) setStyleOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onDown);
+    };
+  }, [styleOpen]);
   const [stopping, setStopping] = useState(false);
   const cs = style.caption_style;
   const fontName =
@@ -975,29 +992,6 @@ function RenderBar({
     // Right-aligned with the content's right edge (page gutter), not
     // centred on the viewport.
     <div className="fixed bottom-4 left-4 right-4 z-30 lg:left-auto lg:right-8 lg:w-[min(768px,calc(100vw-232px-64px))]">
-      {styleOpen ? (
-        <div className="mb-2 max-h-[60vh] overflow-y-auto rounded-[10px] border border-ce-rule bg-ce-surface p-4 ">
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <div className="text-[15px] font-semibold">
-                Style for this render
-              </div>
-              <div className="text-xs text-ce-ink-3">
-                Applies to every selected clip, except clips you styled one by
-                one. Change your default in Settings.
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setStyleOpen(false)}
-              className={btn.secondaryS}
-            >
-              Done
-            </button>
-          </div>
-          <StylePanel style={style} onChange={onStyleChange} />
-        </div>
-      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-ce-rule-strong bg-ce-surface-2 p-3 pl-4">
         <div className="min-w-0 text-sm" aria-live="polite">
           {error ? (
@@ -1022,6 +1016,7 @@ function RenderBar({
         </div>
         <div className="flex items-center gap-2">
           {selectedCount > 0 ? (
+            <span ref={styleRef} className="relative">
             <button
               type="button"
               onClick={() => setStyleOpen((v) => !v)}
@@ -1041,6 +1036,34 @@ function RenderBar({
                 <path d={styleOpen ? "m3 7.5 3-3 3 3" : "m3 4.5 3 3 3-3"} />
               </svg>
             </button>
+              {styleOpen ? (
+                <div
+                  role="dialog"
+                  aria-label="Style for this render"
+                  className="ce-pop absolute bottom-full right-0 z-40 mb-2 max-h-[calc(100dvh-200px)] w-[min(640px,calc(100vw-32px))] overflow-y-auto overscroll-contain rounded-[10px] border border-ce-rule-strong bg-ce-surface-2 p-4"
+                >
+          <div className="mb-3 flex items-center justify-between">
+            <div>
+              <div className="text-[15px] font-semibold">
+                Style for this render
+              </div>
+              <div className="text-xs text-ce-ink-3">
+                Applies to every selected clip, except clips you styled one by
+                one. Change your default in Settings.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStyleOpen(false)}
+              className={btn.secondaryS}
+            >
+              Done
+            </button>
+          </div>
+          <StylePanel style={style} onChange={onStyleChange} />
+        </div>
+      ) : null}
+            </span>
           ) : null}
           {inFlight > 0 && selectedCount === 0 ? (
             confirmStop ? (
