@@ -66,3 +66,20 @@ Responsive: `after/clips-900.jpg` (3-column wall), `after/home-narrow.jpg`, `aft
 
 ## Appendix bugs
 Confirmed from code: #13 (`k` = previous clip and play/pause; `x`/`Enter` missing from help). Others not reproduced in this pass (no browser); left as tickets.
+
+## Fix pass 1 (layout and scroll)
+One commit per issue (5 and 6 share a commit: same container rule).
+
+| # | Fix | Verified in Chrome |
+|---|---|---|
+| 1 | Review pane is sticky on the `<aside>`, capped to `100dvh - 24px - --ce-bottom-bar-space` (104px). Player + transport + timeline + trim pinned; title/meta/Add/transcript in one `overscroll-behavior: contain` scroller; inner `max-h-[260px]` removed; grid `items-start`; page bottom padding = bar space. | Video top stays at **41px** from first stick to page bottom (1600 wide, 716px inner height). `j`/`k` update the pane. `after/project-scroll.gif`. |
+| 2 | Render bar right-aligned to the content edge (`right: 32px`, `width: min(768px, 100vw − 232 − 64)`), surface-2 + rule-strong, no shadow. | Bar right edge = viewport − 32px. |
+| 3 | Style popover anchored to its button, opens upward, right-aligned, 8px offset, `max-height: 100dvh − 200px`, contained scroll, z above bar. Esc and outside click close; Done kept. | Opens over the player column only; Esc and outside click both close it. `after/render-popover.jpg`. |
+| 4 | Board `Suspense` fallback was `null` → 6-row + player skeleton (ce-pulse). Thumbnails (`FadeImg`) and clip videos fade in (160ms) over a surface-2 plate in a fixed-ratio box; handles media loaded before hydration. | 37/37 clip videos and 31/31 library thumbnails reach opacity 1, none stuck. `after/clips-loading.jpg`. |
+| 5 | Shared `.ce-container` (1120px, 32px inline padding) for Home and every `Page`; Home slate left-aligned at 640px. | Page title x = **405px** on Home, Library, Clips, Feeds, Settings; "Needs you" shares Home's edge. `after/home-aligned.jpg`. |
+| 6 | `html { scrollbar-gutter: stable }`. | Computed `stable`; no horizontal jump between routes. |
+
+Deviation (Issue 1, step 4): the player-shrink cap applies at every height (`(100dvh − 460px) × 16/9`), not only under 700px. At a 716px inner height the pinned player alone filled the pane and left 0px for the clip title and Add button. With the cap, the details keep ~110px; at ≥ ~900px tall it has no effect.
+
+Not done: a `.mov` screen recording (the browser tool exports GIF, so `project-scroll.gif`); 1280×720 not measured separately (the same CSS caps apply).
+Paid actions not clicked. To test the popover, one already-captioned clip was ticked and then unticked; no caption was written.
