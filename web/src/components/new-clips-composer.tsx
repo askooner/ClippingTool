@@ -226,8 +226,8 @@ export function NewClipsComposer({
         className="flex flex-col gap-3"
       >
         <div className="flex flex-col gap-3 sm:flex-row">
-          <label className="group relative flex h-13 min-w-0 flex-1 items-center gap-3 rounded-xl border border-zinc-700 bg-zinc-950 px-4 transition focus-within:border-indigo-400 focus-within:ring-4 focus-within:ring-indigo-500/15">
-            <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5 flex-shrink-0 text-zinc-500" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <label className="group relative flex h-13 min-w-0 flex-1 items-center gap-3 rounded-xl border border-ce-rule-strong bg-ce-surface px-4 transition focus-within:border-ce-ink focus-within:ring-4 focus-within:ring-ce-ink">
+            <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5 flex-shrink-0 text-ce-ink-3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
               <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
             </svg>
@@ -244,7 +244,7 @@ export function NewClipsComposer({
               }}
               placeholder={file ? file.name : "Paste a YouTube link"}
               disabled={busy}
-              className="h-full min-w-0 flex-1 bg-transparent text-base text-white placeholder:text-zinc-500 focus:outline-none"
+              className="h-full min-w-0 flex-1 bg-transparent text-base text-white placeholder:text-ce-ink-3 focus:outline-none"
             />
             {hasSource ? (
               <button type="button" onClick={clear} disabled={busy} className={btn.ghostS}>
@@ -277,8 +277,8 @@ export function NewClipsComposer({
             }}
             className={`rounded-xl border border-dashed px-4 py-4 text-sm transition ${
               dragOver
-                ? "border-indigo-400 bg-indigo-500/10 text-indigo-200"
-                : "border-zinc-800 text-zinc-500 hover:border-zinc-600 hover:text-zinc-300"
+                ? "border-ce-ink bg-ce-surface-2 text-ce-ink"
+                : "border-ce-rule text-ce-ink-3 hover:border-ce-rule-strong hover:text-ce-ink-2"
             }`}
           >
             or drop a video file here · MP4, MOV, MP3 up to 5 GB
@@ -293,14 +293,14 @@ export function NewClipsComposer({
         />
 
         {preview ? (
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
+          <div className="rounded-[10px] border border-ce-rule bg-ce-surface p-4 sm:p-5">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-              <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-xl bg-zinc-900 sm:w-60">
+              <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-xl bg-ce-surface-2 sm:w-60">
                 {preview.thumbnail ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={preview.thumbnail} alt="" className="h-full w-full object-cover" />
                 ) : (
-                  <div className="flex h-full items-center justify-center text-xs text-zinc-600">
+                  <div className="flex h-full items-center justify-center text-xs text-ce-ink-3">
                     {looking ? "Loading…" : file ? "Video file" : "No preview"}
                   </div>
                 )}
@@ -308,27 +308,27 @@ export function NewClipsComposer({
               <div className="flex min-w-0 flex-1 flex-col gap-3">
                 <div className="min-w-0">
                   {preview.author ? (
-                    <div className="truncate text-[13px] text-zinc-400">{preview.author}</div>
+                    <div className="truncate text-[13px] text-ce-ink-2">{preview.author}</div>
                   ) : null}
                   <div className="mt-0.5 line-clamp-2 text-[17px] font-semibold leading-snug text-white">
                     {looking ? "Looking up the video…" : preview.title}
                   </div>
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <span className="text-[13px] font-medium text-zinc-400">Clip length</span>
+                  <span className="text-[13px] font-medium text-ce-ink-2">Clip length</span>
                   <ClipLengthPicker value={clipLength} onChange={setClipLength} disabled={busy} />
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowDetails((v) => !v)}
-                  className="self-start text-[13px] text-zinc-400 hover:text-white"
+                  className="self-start text-[13px] text-ce-ink-2 hover:text-white"
                   aria-expanded={showDetails}
                 >
                   {showDetails ? "− Hide details" : "+ Add speakers or a title (optional)"}
                 </button>
                 {showDetails ? (
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="flex flex-col gap-1.5 text-[13px] text-zinc-400">
+                    <label className="flex flex-col gap-1.5 text-[13px] text-ce-ink-2">
                       Who&rsquo;s in the video
                       <input
                         id="new-clips-speakers"
@@ -336,10 +336,10 @@ export function NewClipsComposer({
                         onChange={(e) => setSpeakers(e.target.value)}
                         placeholder="e.g. Palmer Luckey (guest), host"
                         disabled={busy}
-                        className="h-10 rounded-lg border border-zinc-800 bg-black px-3 text-sm text-white placeholder:text-zinc-600 focus:border-indigo-400 focus:outline-none"
+                        className="h-10 rounded-lg border border-ce-rule bg-black px-3 text-sm text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
                       />
                     </label>
-                    <label className="flex flex-col gap-1.5 text-[13px] text-zinc-400">
+                    <label className="flex flex-col gap-1.5 text-[13px] text-ce-ink-2">
                       Episode title
                       <input
                         id="new-clips-title"
@@ -347,26 +347,26 @@ export function NewClipsComposer({
                         onChange={(e) => setTitle(e.target.value)}
                         placeholder="We'll use the video's title"
                         disabled={busy}
-                        className="h-10 rounded-lg border border-zinc-800 bg-black px-3 text-sm text-white placeholder:text-zinc-600 focus:border-indigo-400 focus:outline-none"
+                        className="h-10 rounded-lg border border-ce-rule bg-black px-3 text-sm text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
                       />
                     </label>
                   </div>
                 ) : null}
-                <p className="text-[13px] text-zinc-500">
+                <p className="text-[13px] text-ce-ink-3">
                   An hour-long episode usually takes 6–10 minutes. You can leave this page while it runs.
                 </p>
               </div>
             </div>
             {progress !== null ? (
-              <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-zinc-900">
-                <div className="h-full bg-indigo-500 transition-all" style={{ width: `${progress}%` }} />
+              <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-ce-surface-2">
+                <div className="h-full bg-ce-ink transition-all" style={{ width: `${progress}%` }} />
               </div>
             ) : null}
           </div>
         ) : null}
 
         {error ? (
-          <p role="alert" className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-2 text-sm text-red-200">
+          <p role="alert" className="rounded-lg border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-sm text-ce-ink">
             {error}
           </p>
         ) : null}

@@ -17,7 +17,7 @@ export default async function FeedsSourcesPage() {
       <FeedsTabs active="sources" inboxCount={newCount} sourceCount={feeds.length} />
       <div className="mx-auto max-w-3xl">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-[13px] text-zinc-400">
+          <p className="text-[13px] text-ce-ink-2">
             {active} channel{active === 1 ? "" : "s"} checked every 4 hours
             {feeds.length - active ? ` · ${feeds.length - active} paused` : ""}
           </p>

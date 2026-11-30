@@ -37,7 +37,7 @@ export function DefaultsForm({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
-        <span className="text-sm font-medium text-zinc-200">Clip length</span>
+        <span className="text-sm font-medium text-ce-ink">Clip length</span>
         <ClipLengthPicker
           value={clipLength}
           onChange={(v) => {
@@ -47,7 +47,7 @@ export function DefaultsForm({
         />
       </div>
       <div className="flex flex-col gap-2">
-        <span className="text-sm font-medium text-zinc-200">Render style</span>
+        <span className="text-sm font-medium text-ce-ink">Render style</span>
         <StylePanel
           style={style}
           onChange={(s) => {
@@ -56,11 +56,11 @@ export function DefaultsForm({
           }}
         />
       </div>
-      <div className="flex items-center gap-3 border-t border-zinc-900 pt-5">
+      <div className="flex items-center gap-3 border-t border-ce-rule pt-5">
         <button type="button" onClick={save} disabled={saving || !dirty} className={btn.primaryM}>
           {saving ? "Saving…" : "Save defaults"}
         </button>
-        {msg ? <span className="text-[13px] text-zinc-400">{msg}</span> : null}
+        {msg ? <span className="text-[13px] text-ce-ink-2">{msg}</span> : null}
       </div>
     </div>
   );

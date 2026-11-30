@@ -35,7 +35,7 @@ export function RetryAnalyzeButton({
   if (!visible) return null;
 
   return (
-    <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-zinc-900 pt-4 text-xs text-zinc-500">
+    <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-ce-rule pt-4 text-xs text-ce-ink-3">
       <span>Still stuck on pending?</span>
       <button
         type="button"
@@ -50,11 +50,11 @@ export function RetryAnalyzeButton({
             );
           });
         }}
-        className="rounded border border-zinc-700 px-2.5 py-1 font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+        className="rounded border border-ce-rule-strong px-2.5 py-1 font-medium text-ce-ink hover:border-ce-rule-strong disabled:opacity-50"
       >
         {busy ? "Kicking…" : "Retry worker"}
       </button>
-      {msg ? <span className="text-zinc-400">{msg}</span> : null}
+      {msg ? <span className="text-ce-ink-2">{msg}</span> : null}
     </div>
   );
 }

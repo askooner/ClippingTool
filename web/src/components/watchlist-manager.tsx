@@ -71,15 +71,15 @@ export function WatchlistManager({
 
   return (
     <div className="flex flex-col gap-6">
-      <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-4">
+      <section className="rounded-lg border border-ce-rule bg-ce-surface p-4">
         <h2 className="text-sm font-semibold text-white">Add a feed</h2>
-        <p className="mt-1 text-xs text-zinc-500">
+        <p className="mt-1 text-xs text-ce-ink-3">
           YouTube channel URL (we accept{" "}
-          <code className="rounded bg-black px-1 py-0.5 font-mono text-[11px] text-zinc-300">
+          <code className="rounded bg-black px-1 py-0.5 font-mono text-[11px] text-ce-ink-2">
             @handle
           </code>{" "}
           or{" "}
-          <code className="rounded bg-black px-1 py-0.5 font-mono text-[11px] text-zinc-300">
+          <code className="rounded bg-black px-1 py-0.5 font-mono text-[11px] text-ce-ink-2">
             /channel/UCxxx
           </code>{" "}
           URLs).
@@ -91,7 +91,7 @@ export function WatchlistManager({
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             disabled={adding}
-            className="rounded-md border border-zinc-800 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
+            className="rounded-md border border-ce-rule bg-black px-3 py-2 text-sm text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
           />
           <input
             type="text"
@@ -99,31 +99,31 @@ export function WatchlistManager({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             disabled={adding}
-            className="rounded-md border border-zinc-800 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
+            className="rounded-md border border-ce-rule bg-black px-3 py-2 text-sm text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
           />
           <button
             type="button"
             onClick={onAdd}
             disabled={adding || !url.trim()}
-            className="rounded-md bg-indigo-500 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+            className="rounded-md bg-ce-ink px-4 py-2 text-sm font-medium text-ce-bg hover:bg-ce-ink-hover disabled:opacity-50"
           >
             {adding ? "Adding…" : "Add"}
           </button>
         </div>
         {addError ? (
-          <p className="mt-2 text-xs text-red-400">{addError}</p>
+          <p className="mt-2 text-xs text-ce-ink">{addError}</p>
         ) : null}
       </section>
 
       {feeds.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-zinc-800 bg-zinc-950 p-8 text-center">
-          <p className="text-sm text-zinc-300">No feeds yet.</p>
-          <p className="mt-1 text-xs text-zinc-500">
+        <div className="rounded-lg border border-dashed border-ce-rule bg-ce-surface p-8 text-center">
+          <p className="text-sm text-ce-ink-2">No feeds yet.</p>
+          <p className="mt-1 text-xs text-ce-ink-3">
             Paste a YouTube channel URL above to start watching.
           </p>
         </div>
       ) : (
-        <ul className="divide-y divide-zinc-900 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
+        <ul className="divide-y divide-ce-rule overflow-hidden rounded-lg border border-ce-rule bg-ce-surface">
           {feeds.map((f) => (
             <li
               key={f.id}
@@ -133,14 +133,14 @@ export function WatchlistManager({
                 <div className="flex items-center gap-2">
                   <span
                     className={`inline-flex h-2 w-2 flex-shrink-0 rounded-full ${
-                      f.active ? "bg-emerald-400" : "bg-zinc-700"
+                      f.active ? "bg-ce-ink" : "bg-ce-rule-strong"
                     }`}
                   />
                   <span className="truncate text-sm font-medium text-white">
                     {f.title ?? f.source_ref}
                   </span>
                 </div>
-                <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-zinc-600">
+                <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-ce-ink-3">
                   <span>{f.source_ref}</span>
                   <span>{f.kind.replace("_", " ")}</span>
                   <span>
@@ -154,14 +154,14 @@ export function WatchlistManager({
                 <button
                   type="button"
                   onClick={() => onToggle(f)}
-                  className="rounded border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white"
+                  className="rounded border border-ce-rule px-2.5 py-1 text-xs text-ce-ink-2 hover:border-ce-rule-strong hover:text-white"
                 >
                   {f.active ? "Pause" : "Resume"}
                 </button>
                 <button
                   type="button"
                   onClick={() => onRemove(f)}
-                  className="rounded border border-zinc-900 px-2.5 py-1 text-xs text-zinc-500 hover:border-red-800 hover:text-red-400"
+                  className="rounded border border-ce-rule px-2.5 py-1 text-xs text-ce-ink-3 hover:border-ce-rule-strong hover:text-ce-ink"
                 >
                   Remove
                 </button>

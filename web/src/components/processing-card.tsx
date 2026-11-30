@@ -92,23 +92,23 @@ export function ProcessingCard({
         : null;
 
   return (
-    <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6">
+    <div className="rounded-[10px] border border-ce-rule bg-ce-surface p-5 sm:p-6">
       <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-        <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-xl bg-zinc-900 sm:w-64">
+        <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-xl bg-ce-surface-2 sm:w-64">
           {thumbnailUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={thumbnailUrl} alt="" className="h-full w-full object-cover" />
           ) : null}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <div className="text-[13px] text-zinc-400">{sourceLabel}</div>
+          <div className="text-[13px] text-ce-ink-2">{sourceLabel}</div>
           <div className="line-clamp-2 text-lg font-semibold leading-snug">{title}</div>
-          <div className="flex flex-wrap gap-2 text-xs text-zinc-400">
+          <div className="flex flex-wrap gap-2 text-xs text-ce-ink-2">
             {durationSecs ? (
-              <span className="rounded-full bg-zinc-900 px-2.5 py-1">{formatClock(durationSecs)} of video</span>
+              <span className="rounded-full bg-ce-surface-2 px-2.5 py-1">{formatClock(durationSecs)} of video</span>
             ) : null}
             {elapsed > 0 ? (
-              <span className="rounded-full bg-zinc-900 px-2.5 py-1">Running {formatDuration(elapsed)}</span>
+              <span className="rounded-full bg-ce-surface-2 px-2.5 py-1">Running {formatDuration(elapsed)}</span>
             ) : null}
           </div>
         </div>
@@ -117,21 +117,21 @@ export function ProcessingCard({
       <div className="mt-6 flex flex-wrap items-baseline justify-between gap-2">
         <div className="text-[15px] font-semibold" aria-live="polite">
           {status === "pending" || !step ? "Starting up" : step.doing}
-          <span className="ml-2 font-normal tabular-nums text-zinc-400">{pct}%</span>
+          <span className="ml-2 font-normal tabular-nums text-ce-ink-2">{pct}%</span>
         </div>
-        <div className="text-[13px] text-zinc-500">
+        <div className="text-[13px] text-ce-ink-3">
           {left ? `About ${formatDuration(left)} left` : "Usually 6–10 minutes for an hour of video"}
         </div>
       </div>
       <div
-        className="mt-3 h-2 overflow-hidden rounded-full bg-zinc-900"
+        className="mt-3 h-0.5 overflow-hidden bg-ce-rule"
         role="progressbar"
         aria-valuenow={pct}
         aria-valuemin={0}
         aria-valuemax={100}
       >
         <div
-          className="h-full rounded-full bg-indigo-500 transition-[width] duration-700"
+          className="h-full bg-ce-ink transition-[width] duration-700"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -143,10 +143,10 @@ export function ProcessingCard({
               <span
                 className={`flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full ${
                   state === "done"
-                    ? "bg-emerald-400/20 text-emerald-300"
+                    ? "bg-ce-surface-2 text-ce-ink"
                     : state === "now"
-                      ? "bg-indigo-500 ring-4 ring-indigo-500/20"
-                      : "border border-zinc-700"
+                      ? "bg-ce-ink ring-4 ring-ce-rule-strong"
+                      : "border border-ce-rule-strong"
                 }`}
               >
                 {state === "done" ? (
@@ -155,14 +155,14 @@ export function ProcessingCard({
                   </svg>
                 ) : null}
               </span>
-              <span className={state === "now" ? "font-medium text-white" : state === "done" ? "text-zinc-300" : "text-zinc-600"}>
+              <span className={state === "now" ? "font-medium text-white" : state === "done" ? "text-ce-ink-2" : "text-ce-ink-3"}>
                 {s.label}
               </span>
             </li>
           );
         })}
       </ol>
-      <p className="mt-5 border-t border-zinc-900 pt-4 text-[13px] text-zinc-400">
+      <p className="mt-5 border-t border-ce-rule pt-4 text-[13px] text-ce-ink-2">
         You can close this tab. The clips will be waiting on Home and in your Library.
       </p>
       {footer}

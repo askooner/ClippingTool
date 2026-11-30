@@ -20,10 +20,10 @@ export type ClipTileData = {
 
 const STATUS: Record<ClipTileData["status"], { label: string; cls: string } | null> = {
   ready: null,
-  downloaded: { label: "Downloaded", cls: "bg-black/70 text-white" },
-  posted: { label: "In Typefully", cls: "bg-indigo-500 text-white" },
-  rendering: { label: "Rendering…", cls: "bg-indigo-500 text-white" },
-  failed: { label: "Render failed", cls: "bg-red-500 text-white" },
+  downloaded: { label: "■ Downloaded", cls: "bg-black/75 text-ce-ink" },
+  posted: { label: "→ In Typefully", cls: "bg-black/75 text-ce-ink" },
+  rendering: { label: "◐ Rendering…", cls: "bg-black/75 text-ce-ink" },
+  failed: { label: "✕ Render failed", cls: "bg-black/75 text-ce-ink" },
 };
 
 /**
@@ -46,7 +46,7 @@ export function ClipTile({
   const [copied, setCopied] = useState(false);
   const [dl, setDl] = useState<"idle" | "busy" | "done">(clip.status === "downloaded" ? "done" : "idle");
   const href = `/project/${clip.projectId}?clip=${clip.id}`;
-  const st = fresh ? { label: "Just finished", cls: "bg-emerald-400 text-black" } : STATUS[clip.status];
+  const st = fresh ? { label: "● Just finished", cls: "bg-ce-ink text-ce-bg" } : STATUS[clip.status];
   const openHere = onOpen
     ? (e: React.MouseEvent) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey) return;
@@ -96,7 +96,7 @@ export function ClipTile({
         onFocus={() => preview(true)}
         onBlur={() => preview(false)}
         style={{ aspectRatio: ratioOf(clip.aspect) }}
-        className={`relative block w-full overflow-hidden rounded-xl bg-zinc-900 outline-none transition ${fresh ? "ring-2 ring-emerald-400" : "ring-1 ring-white/5"} group-hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-indigo-400`}
+        className={`relative block w-full overflow-hidden rounded-xl bg-ce-surface-2 outline-none transition ${fresh ? "ring-2 ring-ce-rule-strong" : "ring-1 ring-white/5"} group-hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-ce-ink`}
         aria-label={`Open ${clip.title}`}
       >
         {clip.videoUrl ? (
@@ -110,16 +110,16 @@ export function ClipTile({
             className="absolute inset-0 h-full w-full object-cover"
           />
         ) : (
-          <div className="flex h-full items-center justify-center px-4 text-center text-xs text-zinc-500">
+          <div className="flex h-full items-center justify-center px-4 text-center text-xs text-ce-ink-3">
             {clip.status === "rendering" ? "Rendering…" : "No video yet"}
           </div>
         )}
         {st ? (
-          <span className={`absolute left-2 top-2 rounded-full px-2 py-0.5 text-[10px] font-semibold ${st.cls}`}>
+          <span className={`ce-meta absolute left-2 top-2 rounded-[2px] px-1.5 py-0.5 ${st.cls}`}>
             {st.label}
           </span>
         ) : null}
-        <span className="absolute bottom-2 right-2 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[10px] text-white">
+        <span className="absolute bottom-2 left-2 rounded-[2px] bg-black/70 px-1.5 py-0.5 font-mono text-[11px] text-ce-ink">
           {clock(clip.duration)}
         </span>
       </Link>
@@ -128,11 +128,11 @@ export function ClipTile({
           <Link
             href={href}
             onClick={openHere}
-            className="line-clamp-2 text-[13px] font-medium leading-snug text-zinc-100 outline-none hover:text-white focus-visible:underline"
+            className="line-clamp-2 text-[13px] font-medium leading-snug text-ce-ink outline-none hover:text-white focus-visible:underline"
           >
             {clip.title}
           </Link>
-          {clip.episode ? <div className="mt-0.5 truncate text-xs text-zinc-500">{clip.episode}</div> : null}
+          {clip.episode ? <div className="mt-0.5 truncate text-xs text-ce-ink-3">{clip.episode}</div> : null}
         </div>
         {clip.videoUrl ? (
           <div className="flex flex-shrink-0 items-center gap-0.5 opacity-60 transition group-hover:opacity-100 focus-within:opacity-100">
@@ -195,8 +195,8 @@ function IconButton({
       disabled={disabled}
       title={label}
       aria-label={label}
-      className={`flex h-8 w-8 items-center justify-center rounded-lg outline-none transition hover:bg-zinc-800 focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-50 ${
-        active ? "text-emerald-300" : "text-zinc-300 hover:text-white"
+      className={`flex h-8 w-8 items-center justify-center rounded-lg outline-none transition hover:bg-ce-surface-3 focus-visible:ring-2 focus-visible:ring-ce-ink disabled:opacity-50 ${
+        active ? "text-ce-ink" : "text-ce-ink-2 hover:text-white"
       }`}
     >
       <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

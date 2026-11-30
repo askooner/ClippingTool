@@ -17,16 +17,16 @@ export default async function PublicClipPage({
 
   return (
     <div className="flex min-h-screen flex-col bg-black text-white">
-      <header className="flex items-center justify-between border-b border-zinc-900 px-4 py-4 sm:px-6">
+      <header className="flex items-center justify-between border-b border-ce-rule px-4 py-4 sm:px-6">
         <Link href="/" className="flex items-center gap-2 font-semibold">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-500 font-bold">
+          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-ce-ink font-bold text-ce-bg">
             C
           </div>
           Clip Engine
         </Link>
         <Link
           href="/signup"
-          className="rounded-md bg-indigo-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-400"
+          className="rounded-md bg-ce-ink px-3 py-1.5 text-sm font-medium text-ce-bg hover:bg-ce-ink-hover"
         >
           Try it
         </Link>
@@ -34,7 +34,7 @@ export default async function PublicClipPage({
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
         {clip.projectTitle ? (
-          <p className="text-xs font-medium uppercase tracking-wider text-indigo-400">
+          <p className="text-xs font-medium uppercase tracking-wider text-ce-ink">
             From {clip.projectTitle}
           </p>
         ) : null}
@@ -52,21 +52,21 @@ export default async function PublicClipPage({
             <VideoPlayer src={clip.videoUrl} />
           </div>
           {clip.caption_x ? (
-            <div className="rounded-md border border-zinc-800 bg-zinc-950 p-4">
-              <div className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+            <div className="rounded-md border border-ce-rule bg-ce-surface p-4">
+              <div className="text-[11px] font-medium uppercase tracking-wide text-ce-ink-3">
                 Caption
               </div>
-              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
+              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-ce-ink">
                 {clip.caption_x}
               </p>
             </div>
           ) : null}
         </div>
 
-        <div className="mt-10 rounded-xl border border-zinc-800 bg-zinc-950 p-5 text-sm text-zinc-400">
+        <div className="mt-10 rounded-xl border border-ce-rule bg-ce-surface p-5 text-sm text-ce-ink-2">
           <span className="font-semibold text-white">Made with Clip Engine.</span>{" "}
           Turn an hour of long-form video into a week of postable clips.{" "}
-          <Link href="/" className="text-indigo-300 hover:text-indigo-200">
+          <Link href="/" className="text-ce-ink hover:text-ce-ink">
             See how it works →
           </Link>
         </div>
@@ -77,7 +77,7 @@ export default async function PublicClipPage({
 
 function MetaChip({ label }: { label: string }) {
   return (
-    <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-400">
+    <span className="rounded border border-ce-rule bg-ce-surface px-2 py-0.5 text-ce-ink-2">
       {label}
     </span>
   );

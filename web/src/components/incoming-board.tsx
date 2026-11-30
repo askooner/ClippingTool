@@ -103,9 +103,9 @@ export function IncomingBoard({
 
   if (episodes.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-zinc-800 p-12 text-center">
-        <p className="text-[15px] text-zinc-300">You&rsquo;re all caught up.</p>
-        <p className="mt-1 text-sm text-zinc-500">
+      <div className="rounded-[10px] border border-dashed border-ce-rule p-12 text-center">
+        <p className="text-[15px] text-ce-ink-2">You&rsquo;re all caught up.</p>
+        <p className="mt-1 text-sm text-ce-ink-3">
           {hasSources
             ? "New episodes show up here as your channels post them. We check every 4 hours."
             : "Add the YouTube channels you clip from, and their new episodes will show up here."}
@@ -122,7 +122,7 @@ export function IncomingBoard({
   return (
     <div className={selected.size ? "pb-28" : ""}>
       {error ? (
-        <p role="alert" className="mb-4 rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-2 text-sm text-red-200">
+        <p role="alert" className="mb-4 rounded-lg border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-sm text-ce-ink">
           {error}
         </p>
       ) : null}
@@ -137,9 +137,9 @@ export function IncomingBoard({
               <div className="mb-4 flex items-baseline justify-between gap-3">
                 <h2 className="text-lg font-semibold">
                   {channel}
-                  <span className="ml-2 text-sm font-normal text-zinc-500">{items.length}</span>
+                  <span className="ml-2 text-sm font-normal text-ce-ink-3">{items.length}</span>
                   {fresh ? (
-                    <span className="ml-2 rounded-full bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-300">
+                    <span className="ml-2 rounded-full bg-ce-surface-2 px-2 py-0.5 text-xs font-medium text-ce-ink">
                       {fresh} new since your last visit
                     </span>
                   ) : null}
@@ -155,7 +155,7 @@ export function IncomingBoard({
                         return next;
                       })
                     }
-                    className="text-[13px] text-zinc-400 hover:text-white"
+                    className="text-[13px] text-ce-ink-2 hover:text-white"
                   >
                     {open ? "Show less" : `Show all ${items.length}`}
                   </button>
@@ -182,10 +182,10 @@ export function IncomingBoard({
 
       {selected.size ? (
         <div className="fixed inset-x-4 bottom-4 z-30 mx-auto max-w-2xl lg:left-[248px]">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3 pl-4 shadow-2xl backdrop-blur">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-ce-rule bg-ce-surface/95 p-3 pl-4 ">
             <span className="text-sm">
               <span className="font-semibold">{selected.size} selected</span>
-              <button type="button" onClick={() => setSelected(new Set())} className="ml-3 text-[13px] text-zinc-500 hover:text-white">
+              <button type="button" onClick={() => setSelected(new Set())} className="ml-3 text-[13px] text-ce-ink-3 hover:text-white">
                 Clear
               </button>
             </span>
@@ -224,8 +224,8 @@ function EpisodeCard({
   const isAnalyzing = episode.status === "analyzing";
   return (
     <li
-      className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-zinc-950 transition ${
-        selected ? "border-indigo-500 ring-1 ring-indigo-500" : "border-zinc-800 hover:border-zinc-600"
+      className={`group relative flex flex-col overflow-hidden rounded-[10px] border bg-ce-surface transition ${
+        selected ? "border-ce-ink ring-1 ring-ce-rule-strong" : "border-ce-rule hover:border-ce-rule-strong"
       }`}
     >
       <a
@@ -244,18 +244,18 @@ function EpisodeCard({
             className="absolute inset-0 h-full w-full object-cover transition group-hover:scale-[1.02]"
           />
         ) : null}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+        <div className="absolute inset-0 " />
         {episode.duration_secs ? (
           <span className="absolute bottom-3 right-3 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] text-white">
             {clock(episode.duration_secs)}
           </span>
         ) : null}
         {isAnalyzing ? (
-          <span className="absolute right-3 top-3 rounded-full bg-indigo-500 px-2.5 py-1 text-[11px] font-semibold text-white shadow">
-            Finding clips…
+          <span className="ce-meta absolute right-3 top-3 rounded-[2px] bg-black/75 px-2 py-1 text-ce-ink">
+            <span aria-hidden className="ce-spin mr-1.5 inline-block">◐</span>Finding clips…
           </span>
         ) : isNew ? (
-          <span className="absolute right-3 top-3 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-black shadow">
+          <span className="ce-meta absolute right-3 top-3 rounded-[2px] bg-black/75 px-2 py-1 text-ce-ink">
             New
           </span>
         ) : null}
@@ -269,7 +269,7 @@ function EpisodeCard({
           onClick={onSelect}
           className={`absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-lg border-2 transition ${
             selected
-              ? "border-indigo-500 bg-indigo-500 text-white"
+              ? "border-ce-ink bg-ce-ink text-ce-bg"
               : "border-white/70 bg-black/40 text-transparent opacity-0 hover:border-white focus-visible:opacity-100 group-hover:opacity-100"
           } ${selected ? "opacity-100" : ""}`}
         >
@@ -283,7 +283,7 @@ function EpisodeCard({
         <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-white">
           {episode.title ?? "(no title)"}
         </h3>
-        <div className="text-[13px] text-zinc-500">
+        <div className="text-[13px] text-ce-ink-3">
           {episode.published_at ? formatRelative(episode.published_at) : null}
         </div>
         <div className="mt-auto flex items-center gap-2 pt-3">
@@ -292,10 +292,10 @@ function EpisodeCard({
               Open episode →
             </Link>
           ) : isAnalyzing ? (
-            <span className="text-[13px] text-zinc-500">Starting…</span>
+            <span className="text-[13px] text-ce-ink-3">Starting…</span>
           ) : (
             <>
-              <button type="button" onClick={onAnalyze} disabled={busy} className={btn.primaryM}>
+              <button type="button" onClick={onAnalyze} disabled={busy} className={btn.secondaryM}>
                 {busy ? "Starting…" : "Analyze"}
               </button>
               <button type="button" onClick={onSkip} disabled={busy} className={btn.ghostS}>

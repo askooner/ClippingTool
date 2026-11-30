@@ -63,7 +63,7 @@ export default async function SettingsPage() {
             />
             <Field label="Usage" value={`${episodes} episodes · ${rendered} clips rendered`} />
           </dl>
-          <form action={logout} className="mt-6 border-t border-zinc-900 pt-5">
+          <form action={logout} className="mt-6 border-t border-ce-rule pt-5">
             <button type="submit" className={btn.secondaryM}>
               Sign out
             </button>
@@ -86,9 +86,9 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6">
+    <section className="rounded-[10px] border border-ce-rule bg-ce-surface p-5 sm:p-6">
       <h2 className="text-lg font-semibold">{title}</h2>
-      {hint ? <p className="mt-1 text-[13px] text-zinc-500">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-[13px] text-ce-ink-3">{hint}</p> : null}
       <div className="mt-5">{children}</div>
     </section>
   );
@@ -97,7 +97,7 @@ function Section({
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <dt className="text-[13px] text-zinc-500">{label}</dt>
+      <dt className="text-[13px] text-ce-ink-3">{label}</dt>
       <dd className="mt-0.5 break-words text-[15px] text-white">{value}</dd>
     </div>
   );

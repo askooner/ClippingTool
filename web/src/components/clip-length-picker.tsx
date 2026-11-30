@@ -23,7 +23,7 @@ export function ClipLengthPicker({
     <div
       role="radiogroup"
       aria-label="Clip length preference"
-      className="inline-flex flex-wrap gap-0.5 rounded-lg border border-zinc-800 bg-black p-1"
+      className="inline-flex flex-wrap gap-0.5 rounded-lg border border-ce-rule bg-black p-1"
     >
       {CLIP_LENGTH_PREFS.map((p) => {
         const active = p.value === value;
@@ -38,13 +38,13 @@ export function ClipLengthPicker({
             title={p.hint}
             className={`rounded-md px-3 py-1.5 text-[13px] font-medium transition disabled:opacity-50 ${
               active
-                ? "bg-indigo-500 text-white"
-                : "text-zinc-400 hover:text-white"
+                ? "bg-ce-ink text-ce-bg"
+                : "text-ce-ink-2 hover:text-white"
             }`}
           >
             {p.label}
             <span
-              className={`ml-1 font-normal ${active ? "text-indigo-100" : "text-zinc-600"}`}
+              className={`ml-1 font-normal ${active ? "text-ce-ink" : "text-ce-ink-3"}`}
             >
               {p.hint}
             </span>
@@ -90,9 +90,9 @@ export function ProjectClipLengthPicker({
     <div className="flex flex-col gap-1.5">
       <ClipLengthPicker value={value} onChange={change} disabled={disabled || busy} />
       {error ? (
-        <span className="text-xs text-red-400">{error}</span>
+        <span className="text-xs text-ce-ink">{error}</span>
       ) : (
-        <span className="text-xs text-zinc-500">
+        <span className="text-xs text-ce-ink-3">
           A preference, never a cut-off. Clips always end where the thought ends.
         </span>
       )}

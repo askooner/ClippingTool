@@ -387,9 +387,9 @@ export function ClipsBoard({
           <div className="mb-4 flex items-baseline justify-between gap-3">
             <h2 className="text-lg font-semibold">
               Ready
-              <span className="ml-2 text-sm font-normal text-zinc-500">{ready.length}</span>
+              <span className="ml-2 text-sm font-normal text-ce-ink-3">{ready.length}</span>
             </h2>
-            <span className="text-[13px] text-zinc-500">Download or copy the caption right here. Click a clip to post or tweak it.</span>
+            <span className="text-[13px] text-ce-ink-3">Download or copy the caption right here. Click a clip to post or tweak it.</span>
           </div>
           {/* Justified rows: each rendered clip keeps its real shape. */}
           <ul className="flex flex-wrap gap-x-4 gap-y-6">
@@ -490,9 +490,9 @@ function RenderingSection({ clips, firstRender }: { clips: BoardClip[]; firstRen
       <div className="mb-4">
         <h2 className="text-lg font-semibold">
           Rendering
-          <span className="ml-2 text-sm font-normal text-zinc-500">{clips.length}</span>
+          <span className="ml-2 text-sm font-normal text-ce-ink-3">{clips.length}</span>
         </h2>
-        <p className="mt-0.5 text-[13px] text-zinc-500">
+        <p className="mt-0.5 text-[13px] text-ce-ink-3">
           {firstRender
             ? "The first render downloads the episode once, so it takes a few minutes. After that, about a minute per clip. You can leave; they'll be under Ready."
             : "About a minute per clip. You can leave; they'll be under Ready."}
@@ -502,17 +502,17 @@ function RenderingSection({ clips, firstRender }: { clips: BoardClip[]; firstRen
         {clips.map((c) => {
           const secs = since[c.id] ? Math.max(0, Math.floor((now - since[c.id]) / 1000)) : 0;
           return (
-            <li key={c.id} className="rounded-xl border border-zinc-800 bg-zinc-950 p-4">
+            <li key={c.id} className="rounded-xl border border-ce-rule bg-ce-surface p-4">
               <div className="flex items-baseline justify-between gap-3">
                 <span className="truncate text-[15px] font-medium">{c.title}</span>
-                <span className="flex-shrink-0 text-[13px] tabular-nums text-zinc-500">
+                <span className="flex-shrink-0 text-[13px] tabular-nums text-ce-ink-3">
                   {formatClock(c.end_seconds - c.start_seconds)}
                 </span>
               </div>
-              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-zinc-900">
-                <div className="h-full w-1/3 animate-[slide_1.6s_ease-in-out_infinite] rounded-full bg-indigo-500 motion-reduce:animate-none" />
+              <div className="mt-3 h-0.5 overflow-hidden bg-ce-rule">
+                <div className="h-full w-1/3 animate-[slide_1.6s_ease-in-out_infinite] bg-ce-ink motion-reduce:animate-none" />
               </div>
-              <div className="mt-2 text-xs tabular-nums text-zinc-500">
+              <div className="mt-2 text-xs tabular-nums text-ce-ink-3">
                 {c.render_status === "pending" ? "Starting…" : `Rendering · ${formatClock(secs)}`}
               </div>
             </li>
@@ -616,15 +616,15 @@ function ReviewList({
         <div>
           <h2 className="text-lg font-semibold">
             Pick your clips
-            <span className="ml-2 text-sm font-normal text-zinc-500">{usable.length}</span>
+            <span className="ml-2 text-sm font-normal text-ce-ink-3">{usable.length}</span>
           </h2>
-          <p className="mt-0.5 text-[13px] text-zinc-500">
+          <p className="mt-0.5 text-[13px] text-ce-ink-3">
             Watch, tick the keepers, render. <Kbd>J</Kbd>/<Kbd>K</Kbd> to move, <Kbd>X</Kbd> to tick.
           </p>
         </div>
         <div className="flex items-center gap-2">
           {scored && top.length ? (
-            <div role="tablist" aria-label="Which clips" className="inline-flex rounded-lg border border-zinc-800 p-0.5">
+            <div role="tablist" aria-label="Which clips" className="inline-flex rounded-lg border border-ce-rule p-0.5">
               {(
                 [
                   ["top", `Top picks · ${top.length}`],
@@ -638,7 +638,7 @@ function ReviewList({
                   aria-selected={view === k}
                   onClick={() => setView(k)}
                   className={`rounded-md px-3 py-1 text-[13px] font-medium transition ${
-                    view === k ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"
+                    view === k ? "bg-ce-surface-3 text-white" : "text-ce-ink-2 hover:text-white"
                   }`}
                 >
                   {label}
@@ -652,7 +652,7 @@ function ReviewList({
         </div>
       </div>
 
-      {captionError ? <p className="text-[13px] text-red-300">{captionError}</p> : null}
+      {captionError ? <p className="text-[13px] text-ce-ink">{captionError}</p> : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <div className="flex min-w-0 flex-col gap-3">
@@ -675,7 +675,7 @@ function ReviewList({
           </ul>
           <div className="flex flex-col items-start gap-1 px-3">
             {view === "top" && usable.length > top.length ? (
-              <button type="button" onClick={() => setView("all")} className="text-[13px] text-zinc-400 hover:text-white">
+              <button type="button" onClick={() => setView("all")} className="text-[13px] text-ce-ink-2 hover:text-white">
                 Show {usable.length - top.length} more clips
               </button>
             ) : null}
@@ -684,7 +684,7 @@ function ReviewList({
                 type="button"
                 onClick={() => setShowShort((v) => !v)}
                 aria-expanded={showShort}
-                className="text-[13px] text-zinc-500 hover:text-zinc-300"
+                className="text-[13px] text-ce-ink-3 hover:text-ce-ink-2"
               >
                 {showShort ? "Hide" : "Show"} {tooShort.length} clip{tooShort.length === 1 ? "" : "s"} under {TOO_SHORT_S}s
               </button>
@@ -712,7 +712,7 @@ function ReviewList({
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <kbd className="mx-0.5 rounded border border-zinc-700 bg-zinc-900 px-1 font-sans text-[11px] text-zinc-300">
+    <kbd className="mx-0.5 rounded border border-ce-rule-strong bg-ce-surface-2 px-1 font-sans text-[11px] text-ce-ink-2">
       {children}
     </kbd>
   );
@@ -751,7 +751,7 @@ function ReviewPane({
 
   return (
     <aside className="hidden min-w-0 lg:block">
-      <div className="sticky top-6 flex flex-col gap-4 rounded-2xl border border-zinc-800 bg-zinc-950 p-4">
+      <div className="sticky top-6 flex flex-col gap-4 rounded-[10px] border border-ce-rule bg-ce-surface p-4">
         {preview ? (
           <ClipPreview
             clipId={clip.id}
@@ -767,15 +767,15 @@ function ReviewPane({
             disabled={disabled}
           />
         ) : (
-          <div className="aspect-video animate-pulse rounded-xl bg-zinc-900" />
+          <div className="aspect-video animate-pulse rounded-xl bg-ce-surface-2" />
         )}
 
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-[17px] font-semibold leading-snug">{clip.title}</h3>
-            <p className="mt-0.5 text-[13px] tabular-nums text-zinc-500">
+            <p className="mt-0.5 text-[13px] tabular-nums text-ce-ink-3">
               {formatClock(duration)} long · starts at {formatTime(clip.start_seconds)}
-              {duration > LONG_FOR_X_S ? <span className="text-amber-300"> · long for X</span> : null}
+              {duration > LONG_FOR_X_S ? <span className="text-ce-ink"> · long for X</span> : null}
             </p>
           </div>
           {busy ? null : (
@@ -783,18 +783,18 @@ function ReviewPane({
               type="button"
               onClick={() => onToggle(!clip.selected)}
               disabled={disabled}
-              className={clip.selected ? btn.secondaryM : btn.primaryM}
+              className={btn.secondaryM}
             >
-              {clip.selected ? "✓ Added" : "Add to render"}
+              {clip.selected ? "● Added" : "○ Add to render"}
             </button>
           )}
         </div>
 
-        <div className="max-h-[260px] overflow-y-auto rounded-xl bg-zinc-900/60 p-4">
+        <div className="max-h-[260px] overflow-y-auto rounded-xl bg-ce-surface-2/60 p-4">
           {caption ? (
-            <p className="whitespace-pre-line text-[14px] leading-relaxed text-zinc-200">{caption}</p>
+            <p className="whitespace-pre-line text-[14px] leading-relaxed text-ce-ink">{caption}</p>
           ) : (
-            <p className="text-[13px] text-zinc-500">
+            <p className="text-[13px] text-ce-ink-3">
               {writing
                 ? "Writing the caption… about 30 seconds."
                 : "The post caption is written when you add this clip, so you only pay for clips you keep."}
@@ -802,7 +802,7 @@ function ReviewPane({
           )}
         </div>
 
-        <button type="button" onClick={onOpen} className="self-start text-[13px] text-zinc-400 hover:text-white">
+        <button type="button" onClick={onOpen} className="self-start text-[13px] text-ce-ink-2 hover:text-white">
           Edit caption, style, or transcript →
         </button>
       </div>
@@ -838,7 +838,7 @@ const ClipRow = forwardRef<
     <li
       ref={ref}
       className={`group relative flex gap-3 rounded-xl px-3 py-3 transition ${
-        active ? "bg-zinc-900 ring-1 ring-inset ring-zinc-700" : "hover:bg-zinc-900/50"
+        active ? "bg-ce-surface-2 ring-1 ring-inset ring-ce-rule-strong" : "hover:bg-ce-surface-2/50"
       } ${dim ? "opacity-60" : ""}`}
     >
       {busy ? (
@@ -851,10 +851,10 @@ const ClipRow = forwardRef<
           aria-label={clip.selected ? `Remove ${clip.title} from render` : `Add ${clip.title} to render`}
           onClick={() => onToggle(!clip.selected)}
           disabled={disabled}
-          className={`relative z-10 mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md border-2 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 ${
+          className={`relative z-10 mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md border-2 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ce-ink ${
             clip.selected
-              ? "border-indigo-500 bg-indigo-500 text-white"
-              : "border-zinc-700 text-transparent hover:border-zinc-400"
+              ? "border-ce-ink bg-ce-ink text-ce-bg"
+              : "border-ce-rule-strong text-transparent hover:border-ce-rule-strong"
           }`}
         >
           <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -867,17 +867,17 @@ const ClipRow = forwardRef<
         type="button"
         onClick={onPick}
         aria-current={active ? "true" : undefined}
-        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-indigo-400"
+        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ce-ink"
       >
         <span className="flex items-baseline justify-between gap-3">
-          <span className={`truncate text-[15px] font-medium ${active ? "text-white" : "text-zinc-200"}`}>
+          <span className={`truncate text-[15px] font-medium ${active ? "text-white" : "text-ce-ink"}`}>
             {clip.title}
           </span>
-          <span className={`flex-shrink-0 text-[13px] tabular-nums ${long ? "text-amber-300" : "text-zinc-400"}`}>
+          <span className={`flex-shrink-0 text-[13px] tabular-nums ${long ? "text-ce-ink" : "text-ce-ink-2"}`}>
             {formatClock(duration)}
           </span>
         </span>
-        <span className={`mt-1 line-clamp-2 text-[13px] leading-snug text-zinc-500`}>
+        <span className={`mt-1 line-clamp-2 text-[13px] leading-snug text-ce-ink-3`}>
           {noCaption
             ? clip.pull_quote
               ? `“${clip.pull_quote}”`
@@ -887,23 +887,23 @@ const ClipRow = forwardRef<
         {(clip.score ?? 0) >= 5 || busy || queued || st || (showSpeaker && clip.speaker_label) ? (
           <span className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-medium">
             {(clip.score ?? 0) >= 5 ? (
-              <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-indigo-300">Top pick</span>
+              <span className="rounded-full bg-ce-surface-2 px-2 py-0.5 text-ce-ink">Top pick</span>
             ) : null}
             {busy || queued ? (
-              <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-indigo-300">
+              <span className="rounded-full bg-ce-surface-2 px-2 py-0.5 text-ce-ink">
                 {busy ? "Rendering…" : "Queued"}
               </span>
             ) : st ? (
               <span
                 className={`rounded-full px-2 py-0.5 ${
-                  st.tone === "bad" ? "bg-red-500/15 text-red-300" : "bg-amber-400/15 text-amber-300"
+                  st.tone === "bad" ? "bg-ce-surface-2 text-ce-ink" : "bg-ce-surface-2 text-ce-ink"
                 }`}
               >
                 {st.label}
               </span>
             ) : null}
             {showSpeaker && clip.speaker_label ? (
-              <span className="font-normal text-zinc-500">{clip.speaker_label}</span>
+              <span className="font-normal text-ce-ink-3">{clip.speaker_label}</span>
             ) : null}
           </span>
         ) : null}
@@ -961,13 +961,13 @@ function RenderBar({
   return (
     <div className="fixed inset-x-4 bottom-4 z-30 mx-auto max-w-3xl lg:left-[248px]">
       {styleOpen ? (
-        <div className="mb-2 max-h-[60vh] overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-4 shadow-2xl">
+        <div className="mb-2 max-h-[60vh] overflow-y-auto rounded-[10px] border border-ce-rule bg-ce-surface p-4 ">
           <div className="mb-3 flex items-center justify-between">
             <div>
               <div className="text-[15px] font-semibold">
                 Style for this render
               </div>
-              <div className="text-xs text-zinc-500">
+              <div className="text-xs text-ce-ink-3">
                 Applies to every selected clip, except clips you styled one by
                 one. Change your default in Settings.
               </div>
@@ -983,23 +983,23 @@ function RenderBar({
           <StylePanel style={style} onChange={onStyleChange} />
         </div>
       ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3 pl-4 shadow-2xl backdrop-blur">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-ce-rule bg-ce-surface/95 p-3 pl-4 ">
         <div className="min-w-0 text-sm" aria-live="polite">
           {error ? (
-            <span className="text-red-300">{error}</span>
+            <span className="text-ce-ink">{error}</span>
           ) : selectedCount > 0 ? (
-            <span className="text-zinc-400">
+            <span className="text-ce-ink-2">
               <span className="font-semibold text-white">
                 {selectedCount} selected
               </span>{" "}
               · about {firstRender ? 4 + selectedCount : Math.max(1, selectedCount)} min
             </span>
           ) : confirmStop ? (
-            <span className="text-zinc-300">
+            <span className="text-ce-ink-2">
               Stop and go back to picking? A clip already mid-render may still finish.
             </span>
           ) : (
-            <span className="text-zinc-400">
+            <span className="text-ce-ink-2">
               Rendering {inFlight} clip{inFlight === 1 ? "" : "s"}. You can keep
               browsing or leave.
             </span>
@@ -1042,8 +1042,9 @@ function RenderBar({
                     setStopping(false);
                     setConfirmStop(false);
                   }}
-                  className="inline-flex h-10 items-center rounded-lg bg-red-500 px-4 text-sm font-medium text-white hover:bg-red-400 disabled:opacity-50"
+                  className={btn.secondaryM}
                 >
+                  <span aria-hidden>■</span>
                   {stopping ? "Stopping…" : "Yes, stop"}
                 </button>
               </>
@@ -1154,7 +1155,7 @@ function ClipEditor({
           ← All clips
         </button>
         <div className="flex items-center gap-2">
-          <span className="text-[13px] text-zinc-500">
+          <span className="text-[13px] text-ce-ink-3">
             Clip {index + 1} of {total}
           </span>
           <button
@@ -1182,7 +1183,7 @@ function ClipEditor({
         <h2 className="text-balance text-xl font-semibold leading-snug sm:text-2xl">
           {clip.title}
         </h2>
-        <div className="mt-1 text-[13px] text-zinc-500">
+        <div className="mt-1 text-[13px] text-ce-ink-3">
           {formatTime(clip.start_seconds)}–{formatTime(clip.end_seconds)} ·{" "}
           {formatDuration(duration)}
           {clip.speaker_label ? ` · ${clip.speaker_label}` : ""}
@@ -1225,7 +1226,7 @@ function ClipEditor({
           )}
 
           {clip.boundary_flag && !rendered ? (
-            <p className="rounded-xl border border-amber-700/50 bg-amber-950/30 px-3 py-2.5 text-[13px] text-amber-200">
+            <p className="rounded-xl border border-ce-rule-strong bg-ce-surface-2 px-3 py-2.5 text-[13px] text-ce-ink">
               <span className="font-semibold">Check the ending.</span> This clip
               hit the {MAX_CLIP_SECONDS / 60}-minute cap, so the end may cut off
               mid-thought. Trim it, or render it as is.
@@ -1250,7 +1251,7 @@ function ClipEditor({
           <div
             role="tablist"
             aria-label="Clip details"
-            className="flex gap-6 border-b border-zinc-800"
+            className="flex gap-6 border-b border-ce-rule"
           >
             {tabs.map((t) => (
               <button
@@ -1261,13 +1262,13 @@ function ClipEditor({
                 onClick={() => setTab(t.key)}
                 className={`-mb-px flex items-center gap-1.5 border-b-2 pb-2.5 text-sm font-medium transition ${
                   tab === t.key
-                    ? "border-indigo-400 text-white"
-                    : "border-transparent text-zinc-500 hover:text-zinc-200"
+                    ? "border-ce-ink text-white"
+                    : "border-transparent text-ce-ink-3 hover:text-ce-ink"
                 }`}
               >
                 {t.label}
                 {t.badge ? (
-                  <span className="rounded-full bg-amber-400/20 px-1.5 text-[10px] font-semibold leading-4 text-amber-300">
+                  <span className="rounded-full bg-ce-surface-2 px-1.5 text-[10px] font-semibold leading-4 text-ce-ink">
                     {t.badge}
                   </span>
                 ) : null}
@@ -1287,7 +1288,7 @@ function ClipEditor({
             />
           ) : tab === "style" ? (
             <div className="flex flex-col gap-4">
-              <p className="text-[13px] text-zinc-400">
+              <p className="text-[13px] text-ce-ink-2">
                 {rendered
                   ? "Change the look, preview it on the left, then press Re-render with changes."
                   : clip.style_locked
@@ -1299,7 +1300,7 @@ function ClipEditor({
                     <button
                       type="button"
                       onClick={onClipStyleReset}
-                      className="text-indigo-300 underline-offset-2 hover:underline"
+                      className="text-ce-ink underline-offset-2 hover:underline"
                     >
                       Use the render style again
                     </button>
@@ -1358,8 +1359,8 @@ function ClipActions({
 
   if (busy) {
     return (
-      <div className="flex items-center gap-2 rounded-xl bg-indigo-500/10 px-3 py-2.5 text-[13px] text-indigo-200 ring-1 ring-inset ring-indigo-400/25">
-        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-300/40 border-t-indigo-200 motion-reduce:animate-none" />
+      <div className="flex items-center gap-2 rounded-xl bg-ce-surface-2 px-3 py-2.5 text-[13px] text-ce-ink ring-1 ring-inset ring-ce-rule-strong">
+        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-ce-rule-strong border-t-ce-rule-strong motion-reduce:animate-none" />
         Rendering. About 2 minutes. You can open other clips meanwhile.
       </div>
     );
@@ -1376,7 +1377,7 @@ function ClipActions({
         >
           {clip.selected ? "✓ Selected for render" : "Select for render"}
         </button>
-        <p className="text-xs text-zinc-500">
+        <p className="text-xs text-ce-ink-3">
           {clip.selected
             ? "Go back to All clips and press Render when you've picked the rest."
             : "Selected clips render together from the All clips view."}
@@ -1393,7 +1394,7 @@ function ClipActions({
             type="button"
             onClick={rerender}
             disabled={rerendering}
-            className={btn.primaryM}
+            className={btn.secondaryM}
           >
             {rerendering ? "Starting…" : "Re-render with changes"}
           </button>
@@ -1416,7 +1417,7 @@ function ClipActions({
         <ShareButton clipId={clip.id} />
       </div>
       {changed ? (
-        <p className="text-xs text-zinc-500">
+        <p className="text-xs text-ce-ink-3">
           You changed the look or the trim. The downloadable file updates after
           the re-render.
         </p>
@@ -1425,12 +1426,12 @@ function ClipActions({
           type="button"
           onClick={rerender}
           disabled={rerendering}
-          className="self-start text-xs text-zinc-500 underline-offset-2 hover:text-zinc-300 hover:underline"
+          className="self-start text-xs text-ce-ink-3 underline-offset-2 hover:text-ce-ink-2 hover:underline"
         >
           {rerendering ? "Starting…" : "Render again"}
         </button>
       )}
-      {err ? <p className="text-xs text-red-300">{err}</p> : null}
+      {err ? <p className="text-xs text-ce-ink">{err}</p> : null}
     </div>
   );
 }
@@ -1444,7 +1445,7 @@ function TranscriptTab({
 }) {
   if (!rawTranscript) {
     return (
-      <p className="text-sm text-zinc-500">
+      <p className="text-sm text-ce-ink-3">
         No transcript is stored for this clip.
       </p>
     );
@@ -1458,13 +1459,13 @@ function TranscriptTab({
   return (
     <div className="flex flex-col gap-3">
       <p
-        className={`text-[13px] ${matched ? "text-zinc-500" : "text-amber-300"}`}
+        className={`text-[13px] ${matched ? "text-ce-ink-3" : "text-ce-ink"}`}
       >
         {matched
           ? "What's said in this clip, from the transcript. The key line is highlighted."
           : "The key line isn't in this clip's transcript. Check the caption's quotes before posting."}
       </p>
-      <p className="whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-950 p-4 text-[15px] leading-relaxed text-zinc-300">
+      <p className="whitespace-pre-wrap rounded-xl border border-ce-rule bg-ce-surface p-4 text-[15px] leading-relaxed text-ce-ink-2">
         {highlight(rawTranscript, pq)}
       </p>
     </div>
@@ -1479,7 +1480,7 @@ function highlight(text: string, quote: string): React.ReactNode {
   return (
     <>
       {text.slice(0, at)}
-      <mark className="rounded bg-indigo-500/25 px-0.5 text-white">
+      <mark className="rounded bg-ce-surface-2 px-0.5 text-white">
         {text.slice(at, end)}
       </mark>
       {text.slice(end)}
@@ -1496,7 +1497,7 @@ function formatClock(seconds: number): string {
 function VideoPane({ videoUrl }: { videoUrl: string | undefined }) {
   if (!videoUrl) {
     return (
-      <div className="flex aspect-video items-center justify-center rounded-lg border border-zinc-800 bg-black text-xs text-zinc-500">
+      <div className="flex aspect-video items-center justify-center rounded-lg border border-ce-rule bg-black text-xs text-ce-ink-3">
         Preview unavailable — reload the page.
       </div>
     );
@@ -1588,12 +1589,12 @@ function CaptionEditor({
   }
 
   return (
-    <section className="rounded-md border border-zinc-800/70 bg-zinc-950/50">
+    <section className="rounded-md border border-ce-rule/70 bg-ce-surface/50">
       <div className="flex items-center justify-between px-3 py-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-ce-ink-3">
           Caption
         </span>
-        <span className="text-[11px] text-zinc-600">
+        <span className="text-[11px] text-ce-ink-3">
           {regenerating
             ? "Regenerating…"
             : status === "saving"
@@ -1613,17 +1614,17 @@ function CaptionEditor({
         }}
         rows={rows}
         disabled={regenerating}
-        className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed text-zinc-200 placeholder:text-zinc-600 focus:outline-none disabled:opacity-60"
+        className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed text-ce-ink placeholder:text-ce-ink-3 focus:outline-none disabled:opacity-60"
         placeholder="Caption goes here…"
       />
       {pullQuote ? (
-        <div className="border-t border-zinc-900 px-3 py-2 text-[11px] italic text-zinc-500">
+        <div className="border-t border-ce-rule px-3 py-2 text-[11px] italic text-ce-ink-3">
           Key line: &ldquo;{pullQuote}&rdquo;
         </div>
       ) : null}
       {hooks.length > 1 ? (
-        <div className="border-t border-zinc-900 px-3 py-2">
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+        <div className="border-t border-ce-rule px-3 py-2">
+          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ce-ink-3">
             Hook options
           </div>
           <ul className="flex flex-col gap-1.5">
@@ -1632,12 +1633,12 @@ function CaptionEditor({
               return (
                 <li
                   key={i}
-                  className="flex items-start gap-2 text-xs text-zinc-300"
+                  className="flex items-start gap-2 text-xs text-ce-ink-2"
                 >
                   <span className="min-w-0 flex-1 leading-relaxed">
                     {h}
                     {i === 0 ? (
-                      <span className="ml-1.5 text-[10px] text-zinc-500">
+                      <span className="ml-1.5 text-[10px] text-ce-ink-3">
                         recommended
                       </span>
                     ) : null}
@@ -1646,7 +1647,7 @@ function CaptionEditor({
                     type="button"
                     onClick={() => applyHook(h)}
                     disabled={inUse || regenerating}
-                    className="flex-shrink-0 rounded border border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-zinc-600 disabled:opacity-40"
+                    className="flex-shrink-0 rounded border border-ce-rule px-2 py-0.5 text-[11px] text-ce-ink-2 hover:border-ce-rule-strong disabled:opacity-40"
                   >
                     {inUse ? "In use" : "Use"}
                   </button>
@@ -1657,12 +1658,12 @@ function CaptionEditor({
         </div>
       ) : null}
       {notes?.checks?.length || notes?.sources?.length ? (
-        <div className="border-t border-zinc-900 bg-amber-950/10 px-3 py-2">
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-amber-500/80">
+        <div className="border-t border-ce-rule bg-ce-surface-2 px-3 py-2">
+          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ce-ink">
             Check before posting
           </div>
           {notes?.checks?.length ? (
-            <ul className="flex list-disc flex-col gap-1 pl-4 text-xs leading-relaxed text-zinc-300">
+            <ul className="flex list-disc flex-col gap-1 pl-4 text-xs leading-relaxed text-ce-ink-2">
               {notes.checks.map((c, i) => (
                 <li key={i}>{c}</li>
               ))}
@@ -1676,7 +1677,7 @@ function CaptionEditor({
                   href={u}
                   target="_blank"
                   rel="noreferrer"
-                  className="truncate text-[11px] text-indigo-400 hover:text-indigo-300"
+                  className="truncate text-[11px] text-ce-ink hover:text-ce-ink"
                 >
                   {u}
                 </a>
@@ -1686,17 +1687,17 @@ function CaptionEditor({
         </div>
       ) : null}
       {regenError ? (
-        <div className="border-t border-red-900/60 bg-red-950/20 px-3 py-2 text-[11px] text-red-300">
+        <div className="border-t border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-[11px] text-ce-ink">
           {regenError}
         </div>
       ) : null}
-      <div className="flex items-center justify-between border-t border-zinc-800 px-3 py-2">
+      <div className="flex items-center justify-between border-t border-ce-rule px-3 py-2">
         <button
           type="button"
           onClick={onRegenerate}
           disabled={regenerating}
           title="Rewrite the caption with the caption guide (researches context; ~30-90s)"
-          className="flex items-center gap-1.5 rounded border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-600 disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded border border-ce-rule px-2.5 py-1 text-xs text-ce-ink-2 hover:border-ce-rule-strong disabled:opacity-50"
         >
           <svg
             aria-hidden
@@ -1717,7 +1718,7 @@ function CaptionEditor({
         <button
           type="button"
           onClick={onCopy}
-          className="rounded border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-500"
+          className="rounded border border-ce-rule-strong px-2.5 py-1 text-xs text-ce-ink hover:border-ce-rule-strong"
         >
           {copied ? "Copied ✓" : "Copy caption"}
         </button>
@@ -1846,7 +1847,7 @@ function RenderedLeftPane({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="inline-flex self-start rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+      <div className="inline-flex self-start rounded-md border border-ce-rule bg-ce-surface p-0.5">
         <ViewChip active={mode === "render"} onClick={() => setMode("render")}>
           Current render
         </ViewChip>
@@ -1874,7 +1875,7 @@ function RenderedLeftPane({
           disabled={disabled}
         />
       ) : (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-6 text-center text-sm text-zinc-500">
+        <div className="rounded-lg border border-ce-rule bg-ce-surface p-6 text-center text-sm text-ce-ink-3">
           Loading source preview…
         </div>
       )}
@@ -1896,7 +1897,7 @@ function ViewChip({
       type="button"
       onClick={onClick}
       className={`rounded px-3 py-1 text-xs font-medium transition ${
-        active ? "bg-indigo-500 text-white" : "text-zinc-400 hover:text-white"
+        active ? "bg-ce-ink text-ce-bg" : "text-ce-ink-2 hover:text-white"
       }`}
     >
       {children}
@@ -1928,27 +1929,27 @@ function FailureBox({
   }
 
   return (
-    <div className="rounded-md border border-red-900/60 bg-red-950/20 p-3 text-xs">
+    <div className="rounded-md border border-ce-rule-strong bg-ce-surface-2 p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-red-300">
+        <span className="font-medium text-ce-ink">
           This clip failed to render
         </span>
         <button
           type="button"
           onClick={onRetry}
           disabled={busy}
-          className="rounded bg-red-500/20 px-2.5 py-1 text-red-200 hover:bg-red-500/30 disabled:opacity-50"
+          className="rounded bg-ce-surface-2 px-2.5 py-1 text-ce-ink hover:bg-ce-surface-2 disabled:opacity-50"
         >
           {busy ? "Retrying…" : "Retry render"}
         </button>
       </div>
-      {note ? <div className="mt-2 text-red-200">{note}</div> : null}
+      {note ? <div className="mt-2 text-ce-ink">{note}</div> : null}
       {errorMessage ? (
         <details className="mt-3">
-          <summary className="cursor-pointer text-red-300">
+          <summary className="cursor-pointer text-ce-ink">
             Show last error
           </summary>
-          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-red-200/90">
+          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-ce-ink">
             {errorMessage}
           </pre>
         </details>

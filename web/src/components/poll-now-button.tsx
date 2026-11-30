@@ -10,7 +10,7 @@ export function PollNowButton() {
   const [msg, setMsg] = useState<string | null>(null);
   return (
     <div className="flex items-center gap-3">
-      {msg ? <span className="text-xs text-zinc-500">{msg}</span> : null}
+      {msg ? <span className="text-xs text-ce-ink-3">{msg}</span> : null}
       <button
         type="button"
         disabled={busy}

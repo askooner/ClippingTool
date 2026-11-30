@@ -1,22 +1,20 @@
 /**
- * Shared sizes so every screen agrees. One large primary per screen
- * (next to the main input), medium primaries in bars and panels,
- * small outlined buttons for everything else.
+ * Mono buttons. One primary per view (white fill), outlined
+ * secondaries, quiet ghosts. Sizes keep their names so call sites
+ * don't change; primaryL stays the large composer action.
  */
+const base =
+  "inline-flex items-center justify-center gap-2 rounded-md font-medium transition-colors duration-[120ms] ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ce-ink disabled:cursor-not-allowed";
+
 export const btn = {
-  primaryL:
-    "inline-flex h-13 items-center justify-center gap-2 rounded-xl bg-indigo-500 px-6 text-[15px] font-semibold text-white shadow-sm transition hover:bg-indigo-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50",
-  primaryM:
-    "inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-indigo-500 px-4 text-sm font-semibold text-white transition hover:bg-indigo-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50",
-  secondaryM:
-    "inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-zinc-700 px-4 text-sm font-medium text-zinc-100 transition hover:border-zinc-500 hover:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50",
-  secondaryS:
-    "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-zinc-800 px-3 text-[13px] font-medium text-zinc-200 transition hover:border-zinc-600 hover:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50",
-  ghostS:
-    "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-zinc-400 transition hover:bg-zinc-900 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:cursor-not-allowed disabled:opacity-50",
+  primaryL: `${base} h-12 px-6 text-[15px] bg-ce-ink text-ce-bg hover:bg-ce-ink-hover active:bg-ce-ink-active disabled:bg-ce-surface-3 disabled:text-ce-ink-4`,
+  primaryM: `${base} h-9 px-4 text-sm bg-ce-ink text-ce-bg hover:bg-ce-ink-hover active:bg-ce-ink-active disabled:bg-ce-surface-3 disabled:text-ce-ink-4`,
+  secondaryM: `${base} h-9 px-4 text-sm border border-ce-rule-strong text-ce-ink hover:bg-ce-surface-2 disabled:text-ce-ink-4`,
+  secondaryS: `${base} h-8 px-3 text-[13px] border border-ce-rule-strong text-ce-ink hover:bg-ce-surface-2 disabled:text-ce-ink-4`,
+  ghostS: `${base} h-8 px-3 text-[13px] text-ce-ink-2 hover:bg-ce-surface-2 hover:text-ce-ink disabled:text-ce-ink-4`,
 };
 
-export const panel = "rounded-2xl border border-zinc-800/80 bg-zinc-950";
+export const panel = "rounded-[10px] border border-ce-rule bg-ce-surface";
 
-export const pageTitle = "text-[28px] font-semibold leading-tight tracking-tight text-white";
-export const sectionTitle = "text-lg font-semibold text-white";
+export const pageTitle = "ce-display text-[40px] leading-[44px] text-ce-ink";
+export const sectionTitle = "text-[20px] leading-[26px] font-semibold text-ce-ink";

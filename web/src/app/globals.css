@@ -140,5 +140,9 @@ h1,
   .ce-pulse { animation: ce-pulse 1.4s ease-in-out infinite; }
   .ce-draw { stroke-dasharray: var(--ce-len, 400); animation: ce-draw 320ms cubic-bezier(.2,.8,.2,1) both; }
   .ce-pop { animation: ce-in 180ms ease-out both; }
-  main, .ce-route { animation: ce-in 200ms ease-out both; }
+  main, .ce-route { animation: ce-fade 200ms ease-out both; }
+}
+@keyframes ce-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }

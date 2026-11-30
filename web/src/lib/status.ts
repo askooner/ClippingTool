@@ -1,27 +1,35 @@
 /**
  * One vocabulary for status across the app. The database keeps its
  * own words (awaiting_selection, rendering…); people see these.
- * Color by meaning: indigo = working, amber = needs you,
- * green = ready, red = failed.
+ * Mono: tone picks a glyph and an ink weight, never a colour.
  */
 
 export type Tone = "work" | "need" | "ready" | "bad" | "idle";
 
 export const TONE_CLASSES: Record<Tone, string> = {
-  work: "bg-indigo-500/15 text-indigo-300 ring-1 ring-inset ring-indigo-400/30",
-  need: "bg-amber-400/15 text-amber-300 ring-1 ring-inset ring-amber-400/30",
-  ready: "bg-emerald-400/15 text-emerald-300 ring-1 ring-inset ring-emerald-400/30",
-  bad: "bg-red-500/15 text-red-300 ring-1 ring-inset ring-red-400/30",
-  idle: "bg-zinc-800/80 text-zinc-300 ring-1 ring-inset ring-zinc-700",
+  work: "ce-meta border border-ce-rule text-ce-ink",
+  need: "ce-meta border border-ce-rule text-ce-ink-2",
+  ready: "ce-meta border border-ce-rule text-ce-ink",
+  bad: "ce-meta border border-ce-rule-strong text-ce-ink",
+  idle: "ce-meta border border-ce-rule text-ce-ink-3",
 };
 
-/** Solid variant for chips that sit on top of thumbnails. */
+/** Chips that sit on top of footage: dark plate so they stay legible. */
 export const TONE_OVERLAY: Record<Tone, string> = {
-  work: "bg-indigo-500 text-white",
-  need: "bg-amber-400 text-black",
-  ready: "bg-emerald-400 text-black",
-  bad: "bg-red-500 text-white",
-  idle: "bg-black/70 text-white",
+  work: "ce-meta bg-black/75 text-ce-ink",
+  need: "ce-meta bg-black/75 text-ce-ink",
+  ready: "ce-meta bg-black/75 text-ce-ink",
+  bad: "ce-meta bg-black/75 text-ce-ink",
+  idle: "ce-meta bg-black/75 text-ce-ink-2",
+};
+
+/** Status is shape + word, never hue. ◐ spins while working. */
+export const TONE_GLYPH: Record<Tone, string> = {
+  work: "◐",
+  need: "○",
+  ready: "■",
+  bad: "✕",
+  idle: "○",
 };
 
 type ClipLite = { render_status: string; selected?: boolean };

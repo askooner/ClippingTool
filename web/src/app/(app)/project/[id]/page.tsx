@@ -14,7 +14,7 @@ import { RetryAnalyzeButton } from "@/components/retry-analyze-button";
 import { ShortcutsHelp } from "@/components/shortcuts-help";
 import type { ClipLengthPref } from "@/lib/clip-limits";
 import { overallProgress } from "@/lib/progress";
-import { projectStatus, TONE_CLASSES } from "@/lib/status";
+import { projectStatus, TONE_CLASSES, TONE_GLYPH } from "@/lib/status";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function ProjectPage({
@@ -60,16 +60,16 @@ export default async function ProjectPage({
 
       <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <Link href="/library" className="text-[13px] text-zinc-500 hover:text-zinc-300">
+          <Link href="/library" className="text-[13px] text-ce-ink-3 hover:text-ce-ink-2">
             Library
           </Link>
-          <span className="px-1.5 text-[13px] text-zinc-700">/</span>
+          <span className="px-1.5 text-[13px] text-ce-ink-4">/</span>
           <div className="mt-1 flex flex-wrap items-center gap-3">
             <h1 className="min-w-0 text-balance text-2xl font-semibold leading-tight tracking-tight sm:text-[28px]">
               {project.title || "Untitled episode"}
             </h1>
-            <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${TONE_CLASSES[st.tone]}`}>
-              {st.label}
+            <span className={`rounded-[6px] px-2 py-1 ${TONE_CLASSES[st.tone]}`}>
+              <span aria-hidden className={`mr-1.5 inline-block ${st.tone === "work" ? "ce-spin" : ""}`}>{TONE_GLYPH[st.tone]}</span>{st.label}
             </span>
           </div>
         </div>
@@ -140,9 +140,9 @@ async function BoardView({ projectId }: { projectId: string }) {
 
   if (!clips || clips.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-zinc-800 p-12 text-center">
-        <p className="text-[15px] text-zinc-300">No clips came out of this episode.</p>
-        <p className="mt-1 text-sm text-zinc-500">
+      <div className="rounded-[10px] border border-dashed border-ce-rule p-12 text-center">
+        <p className="text-[15px] text-ce-ink-2">No clips came out of this episode.</p>
+        <p className="mt-1 text-sm text-ce-ink-3">
           Try Options → Find clips again, or pick a longer clip length.
         </p>
       </div>
@@ -174,11 +174,11 @@ function FailedView({
   // Out of Anthropic credits isn't a glitch, and retrying won't help.
   const noCredits = /credit balance is too low/i.test(message ?? "");
   return (
-    <div className="mx-auto max-w-2xl rounded-2xl border border-red-900/60 bg-red-950/15 p-8">
-      <h2 className="text-lg font-semibold text-red-200">
+    <div className="mx-auto max-w-2xl rounded-[10px] border border-ce-rule-strong bg-ce-surface-2 p-8">
+      <h2 className="text-lg font-semibold text-ce-ink">
         {noCredits ? "Your Anthropic credits ran out" : <>We couldn&rsquo;t finish this episode</>}
       </h2>
-      <p className="mt-2 text-sm text-zinc-300">
+      <p className="mt-2 text-sm text-ce-ink-2">
         {noCredits ? (
           <>
             The AI step needs Anthropic API credits.{" "}
@@ -200,9 +200,9 @@ function FailedView({
         <ReanalyzeButton projectId={projectId} />
       </div>
       {message ? (
-        <details className="mt-6 text-xs text-zinc-500">
-          <summary className="cursor-pointer text-zinc-400">Technical details</summary>
-          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-zinc-400">{message}</pre>
+        <details className="mt-6 text-xs text-ce-ink-3">
+          <summary className="cursor-pointer text-ce-ink-2">Technical details</summary>
+          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-ce-ink-2">{message}</pre>
         </details>
       ) : null}
     </div>

@@ -52,15 +52,15 @@ export function ProjectOptions({
         </svg>
       </button>
       {open ? (
-        <div className="absolute right-0 top-10 z-30 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col gap-4 rounded-xl border border-zinc-800 bg-zinc-950 p-4 shadow-2xl">
+        <div className="absolute right-0 top-10 z-30 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col gap-4 rounded-xl border border-ce-rule bg-ce-surface p-4 ">
           <div className="flex flex-col gap-2">
-            <div className="text-[13px] font-medium text-zinc-300">Clip length for the next analyze</div>
+            <div className="text-[13px] font-medium text-ce-ink-2">Clip length for the next analyze</div>
             <ProjectClipLengthPicker projectId={projectId} initial={clipLength} disabled={disabled} />
           </div>
           {canReanalyze ? (
-            <div className="flex flex-col gap-2 border-t border-zinc-900 pt-4">
-              <div className="text-[13px] font-medium text-zinc-300">Find clips again</div>
-              <p className="text-xs text-zinc-500">
+            <div className="flex flex-col gap-2 border-t border-ce-rule pt-4">
+              <div className="text-[13px] font-medium text-ce-ink-2">Find clips again</div>
+              <p className="text-xs text-ce-ink-3">
                 Replaces clips you haven&rsquo;t rendered. Rendered clips stay. The transcript is reused, so this only costs the AI step.
               </p>
               <ReanalyzeButton projectId={projectId} />

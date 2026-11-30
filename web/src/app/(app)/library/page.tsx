@@ -55,13 +55,13 @@ export default async function LibraryPage() {
             {toReview ? (
               <>
                 {" "}
-                · <span className="text-amber-300">{toReview} to review</span>
+                · <span className="text-ce-ink">{toReview} to review</span>
               </>
             ) : null}
             {ready ? (
               <>
                 {" "}
-                · <span className="text-emerald-300">{ready} clip{ready === 1 ? "" : "s"} ready</span>
+                · <span className="text-ce-ink">{ready} clip{ready === 1 ? "" : "s"} ready</span>
               </>
             ) : null}
           </>
@@ -74,12 +74,12 @@ export default async function LibraryPage() {
       }
     >
       {rows.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-800 p-12 text-center">
-          <p className="text-[15px] text-zinc-300">No episodes yet.</p>
-          <p className="mt-1 text-sm text-zinc-500">
+        <div className="rounded-[10px] border border-dashed border-ce-rule p-12 text-center">
+          <p className="text-[15px] text-ce-ink-2">No episodes yet.</p>
+          <p className="mt-1 text-sm text-ce-ink-3">
             Paste a YouTube link on Home and your first episode lands here.
           </p>
-          <Link href="/home#new" className={`${btn.primaryM} mt-6`}>
+          <Link href="/home#new" className={`${btn.secondaryM} mt-6`}>
             Paste a link
           </Link>
         </div>

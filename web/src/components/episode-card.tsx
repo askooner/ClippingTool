@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import { overallProgress } from "@/lib/progress";
-import { projectStatus, TONE_OVERLAY } from "@/lib/status";
+import { projectStatus, TONE_OVERLAY, TONE_GLYPH } from "@/lib/status";
 
 export type EpisodeLite = {
   id: string;
@@ -33,30 +33,30 @@ export function EpisodeCard({ p, hint }: { p: EpisodeLite; hint?: string }) {
   return (
     <Link
       href={`/project/${p.id}`}
-      className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 transition hover:-translate-y-0.5 hover:border-zinc-600 focus-visible:outline-2 focus-visible:outline-indigo-400"
+      className="group flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-ce-rule bg-ce-surface transition hover:border-ce-rule-strong focus-visible:outline-2 focus-visible:outline-ce-ink"
     >
-      <div className="relative aspect-video bg-zinc-900">
+      <div className="relative aspect-video bg-ce-surface-2">
         {p.thumbnail_url ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={p.thumbnail_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
         ) : null}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+        <div className="absolute inset-0 " />
         <span
-          className={`absolute right-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm ${TONE_OVERLAY[st.tone]}`}
+          className={`absolute right-3 top-3 rounded-[2px] px-2 py-1 ${TONE_OVERLAY[st.tone]}`}
         >
-          {st.label}
+          <span aria-hidden className={`mr-1.5 inline-block ${st.tone === "work" ? "ce-spin" : ""}`}>{TONE_GLYPH[st.tone]}</span>{st.label}
         </span>
         {pct ? (
           <div className="absolute inset-x-0 bottom-0 h-1 bg-black/50">
-            <div className="h-full bg-indigo-400" style={{ width: `${pct}%` }} />
+            <div className="h-full bg-ce-ink" style={{ width: `${pct}%` }} />
           </div>
         ) : null}
       </div>
       <div className="flex flex-col gap-1 p-4">
-        <div className="line-clamp-2 text-[15px] font-semibold leading-snug text-white group-hover:text-indigo-100">
+        <div className="line-clamp-2 text-[15px] font-semibold leading-snug text-white group-hover:text-ce-ink">
           {p.title || "Untitled episode"}
         </div>
-        {hint ? <div className="text-[13px] text-zinc-500">{hint}</div> : null}
+        {hint ? <div className="text-[13px] text-ce-ink-3">{hint}</div> : null}
       </div>
     </Link>
   );

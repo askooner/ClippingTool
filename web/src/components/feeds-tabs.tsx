@@ -15,7 +15,7 @@ export function FeedsTabs({
     { key: "sources", href: "/feeds/sources", label: "Sources", count: sourceCount },
   ] as const;
   return (
-    <nav aria-label="Feeds" className="mb-8 flex gap-6 border-b border-zinc-800">
+    <nav aria-label="Feeds" className="mb-8 flex gap-6 border-b border-ce-rule">
       {tabs.map((t) => (
         <Link
           key={t.key}
@@ -23,12 +23,12 @@ export function FeedsTabs({
           aria-current={active === t.key ? "page" : undefined}
           className={`-mb-px border-b-2 pb-2.5 text-sm font-medium transition ${
             active === t.key
-              ? "border-indigo-400 text-white"
-              : "border-transparent text-zinc-500 hover:text-zinc-200"
+              ? "border-ce-ink text-white"
+              : "border-transparent text-ce-ink-3 hover:text-ce-ink"
           }`}
         >
           {t.label}
-          <span className="ml-1.5 text-zinc-500">{t.count}</span>
+          <span className="ml-1.5 text-ce-ink-3">{t.count}</span>
         </Link>
       ))}
     </nav>

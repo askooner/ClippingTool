@@ -63,29 +63,29 @@ export function TypefullyIntegration({
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="flex items-start gap-3">
-        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md bg-black text-lg font-bold text-indigo-300">
+        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md bg-black text-lg font-bold text-ce-ink">
           T
         </div>
         <div>
           <div className="flex items-center gap-2">
             <span className="text-sm font-semibold text-white">Typefully</span>
             {connected ? (
-              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-300">
+              <span className="rounded-full bg-ce-surface-2 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ce-ink">
                 Connected
               </span>
             ) : (
-              <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-400">
+              <span className="rounded-full bg-ce-surface-3 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ce-ink-2">
                 Not connected
               </span>
             )}
           </div>
-          <p className="mt-1 max-w-md text-xs text-zinc-500">
+          <p className="mt-1 max-w-md text-xs text-ce-ink-3">
             Push a clip&rsquo;s caption straight to a Typefully draft — pick
             a schedule, threadify, done. Video attaches from the draft in
             Typefully.
           </p>
           {connected && connectedAt ? (
-            <p className="mt-1 text-[11px] text-zinc-600">
+            <p className="mt-1 text-[11px] text-ce-ink-3">
               Connected {new Date(connectedAt).toLocaleDateString()}
             </p>
           ) : null}
@@ -103,13 +103,13 @@ export function TypefullyIntegration({
               value={keyInput}
               onChange={(e) => setKeyInput(e.target.value)}
               placeholder="tf-…"
-              className="w-56 rounded-md border border-zinc-800 bg-black px-3 py-1.5 text-sm text-white focus:border-indigo-400 focus:outline-none"
+              className="w-56 rounded-md border border-ce-rule bg-black px-3 py-1.5 text-sm text-white focus:border-ce-ink focus:outline-none"
               autoFocus={!connected}
             />
             <button
               type="submit"
               disabled={busy}
-              className="rounded-md bg-indigo-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+              className="rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm font-medium text-ce-ink hover:bg-ce-surface-2 hover:text-ce-ink-hover disabled:opacity-50"
             >
               {busy ? "Verifying…" : "Connect"}
             </button>
@@ -122,7 +122,7 @@ export function TypefullyIntegration({
                   setError(null);
                 }}
                 disabled={busy}
-                className="text-xs text-zinc-500 hover:text-zinc-300"
+                className="text-xs text-ce-ink-3 hover:text-ce-ink-2"
               >
                 Cancel
               </button>
@@ -133,7 +133,7 @@ export function TypefullyIntegration({
             <button
               type="button"
               onClick={() => setEditing(true)}
-              className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-zinc-500"
+              className="rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm text-ce-ink hover:border-ce-rule-strong"
             >
               Replace key
             </button>
@@ -141,24 +141,24 @@ export function TypefullyIntegration({
               type="button"
               disabled={busy}
               onClick={onDisconnect}
-              className="rounded-md border border-red-800 bg-red-950/30 px-3 py-1.5 text-sm text-red-200 hover:border-red-600 disabled:opacity-50"
+              className="rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-1.5 text-sm text-ce-ink hover:border-ce-ink disabled:opacity-50"
             >
               {busy ? "Disconnecting…" : "Disconnect"}
             </button>
           </div>
         )}
         {error ? (
-          <div className="max-w-sm rounded border border-red-900/60 bg-red-950/30 px-2 py-1 text-[11px] text-red-300">
+          <div className="max-w-sm rounded border border-ce-rule-strong bg-ce-surface-2 px-2 py-1 text-[11px] text-ce-ink">
             {error}
           </div>
         ) : null}
-        <p className="text-[10px] text-zinc-600">
+        <p className="text-[10px] text-ce-ink-3">
           Get your key at{" "}
           <a
             href="https://typefully.com/settings/api"
             target="_blank"
             rel="noreferrer"
-            className="text-indigo-300 hover:text-indigo-200"
+            className="text-ce-ink hover:text-ce-ink"
           >
             typefully.com/settings/api
           </a>

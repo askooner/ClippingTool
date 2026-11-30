@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+
+import { PencilMark } from "@/components/mono/pencil-mark";
 import { usePathname } from "next/navigation";
 
 type NavItem = {
@@ -98,18 +100,15 @@ export function AppShell({
     it.match ? it.match(pathname) : pathname === it.href || pathname.startsWith(`${it.href}/`);
 
   return (
-    <div className="flex min-h-screen flex-col bg-black text-white lg:flex-row">
+    <div className="flex min-h-screen flex-col bg-ce-bg text-ce-ink lg:flex-row">
       {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-[232px] flex-shrink-0 flex-col border-r border-zinc-900 bg-black px-3 py-5 lg:flex">
-        <Link href="/home" className="flex items-center gap-2.5 px-2.5 pb-6 font-semibold">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500 text-sm font-bold">
-            C
-          </span>
-          Clip Engine
+      <aside className="sticky top-0 hidden h-screen w-[232px] flex-shrink-0 flex-col border-r border-ce-rule bg-ce-surface px-3 py-5 lg:flex">
+        <Link href="/home" className="px-2.5 pb-6">
+          <Wordmark />
         </Link>
         <Link
           href="/home#new"
-          className="mb-5 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-indigo-500 text-sm font-semibold text-white transition hover:bg-indigo-400"
+          className="mb-5 inline-flex h-9 items-center justify-center gap-2 rounded-md border border-ce-rule-strong text-sm font-medium text-ce-ink transition-colors duration-[120ms] hover:bg-ce-surface-2"
         >
           <span aria-hidden className="text-base leading-none">+</span> New clips
         </Link>
@@ -122,33 +121,29 @@ export function AppShell({
         {activeJobs > 0 ? (
           <Link
             href="/home"
-            className="mb-3 flex items-center gap-2 rounded-lg bg-indigo-500/10 px-3 py-2 text-xs text-indigo-200 ring-1 ring-inset ring-indigo-400/25 hover:bg-indigo-500/15"
+            className="mb-3 flex items-center gap-2 rounded-md border border-ce-rule px-3 py-2 text-xs text-ce-ink transition-colors duration-[120ms] hover:border-ce-rule-strong"
           >
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-400/60 motion-reduce:animate-none" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-indigo-400" />
+            <span className="relative flex h-3 w-3 items-center justify-center">
+              <span aria-hidden className="ce-spin relative -top-px inline-block text-[11px] leading-none">◐</span>
             </span>
             {activeJobs} job{activeJobs === 1 ? "" : "s"} running
           </Link>
         ) : null}
         <SideLink item={settings} active={isActive(settings)} />
-        <div className="mt-2 truncate px-3 text-[11px] text-zinc-600" title={email}>
+        <div className="mt-2 truncate px-3 text-[11px] text-ce-ink-3" title={email}>
           {email}
         </div>
       </aside>
 
       {/* Mobile / tablet top bar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-900 bg-black/95 backdrop-blur lg:hidden">
+      <header className="sticky top-0 z-30 border-b border-ce-rule bg-ce-surface lg:hidden">
         <div className="flex items-center justify-between px-4 py-3">
-          <Link href="/home" className="flex items-center gap-2 font-semibold">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500 text-sm font-bold">
-              C
-            </span>
-            Clip Engine
+          <Link href="/home">
+            <Wordmark />
           </Link>
           <Link
             href="/home#new"
-            className="inline-flex h-9 items-center rounded-lg bg-indigo-500 px-3 text-sm font-semibold"
+            className="inline-flex h-9 items-center rounded-md border border-ce-rule-strong px-3 text-sm font-medium text-ce-ink"
           >
             + New
           </Link>
@@ -162,12 +157,12 @@ export function AppShell({
                 href={it.href}
                 aria-current={active ? "page" : undefined}
                 className={`flex flex-shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm ${
-                  active ? "bg-zinc-900 text-white" : "text-zinc-400"
+                  active ? "bg-ce-surface-2 text-ce-ink" : "text-ce-ink-2"
                 }`}
               >
                 {it.label}
                 {it.count ? (
-                  <span className="rounded-full bg-indigo-500 px-1.5 text-[10px] font-semibold leading-4 text-white">
+                  <span className="font-mono text-[11px] tabular-nums text-ce-ink-3">
                     {it.count}
                   </span>
                 ) : null}
@@ -187,20 +182,33 @@ function SideLink({ item, active }: { item: NavItem; active: boolean }) {
     <Link
       href={item.href}
       aria-current={active ? "page" : undefined}
-      className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+      className={`relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors duration-[120ms] ease-out ${
         active
-          ? "bg-zinc-900 font-medium text-white"
-          : "text-zinc-400 hover:bg-zinc-950 hover:text-white"
+          ? "bg-ce-surface-2 font-medium text-ce-ink before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:bg-ce-ink"
+          : "text-ce-ink-2 hover:bg-ce-surface-2 hover:text-ce-ink"
       }`}
     >
-      <span className={active ? "text-indigo-300" : ""}>{item.icon}</span>
+      <span className={active ? "text-ce-ink" : ""}>{item.icon}</span>
       <span className="flex-1">{item.label}</span>
       {item.count ? (
-        <span className="rounded-full bg-indigo-500 px-1.5 text-[10px] font-semibold leading-[18px] text-white">
+        <span className="font-mono text-[11px] tabular-nums text-ce-ink-3">
           {item.count > 99 ? "99+" : item.count}
         </span>
       ) : null}
     </Link>
+  );
+}
+
+/** "Clip Engine" with a pencil circle around the C. */
+function Wordmark() {
+  return (
+    <span className="ce-display flex items-center text-[18px] font-semibold text-ce-ink">
+      <span className="relative mr-px inline-block px-0.5">
+        C
+        <PencilMark className="absolute -inset-x-1.5 -inset-y-1 h-[calc(100%+8px)] w-[calc(100%+12px)]" />
+      </span>
+      lip Engine
+    </span>
   );
 }
 
@@ -226,13 +234,13 @@ export function Page({
         width === "narrow" ? "max-w-3xl" : "max-w-[1200px]"
       }`}
     >
-      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-ce-rule pb-6">
         <div className="min-w-0">
-          {eyebrow ? <div className="mb-1.5 text-[13px] text-zinc-500">{eyebrow}</div> : null}
-          <h1 className="text-balance text-[28px] font-semibold leading-tight tracking-tight">
+          {eyebrow ? <div className="ce-meta mb-2 text-ce-ink-3">{eyebrow}</div> : null}
+          <h1 className="text-balance text-[40px] leading-[44px]">
             {title}
           </h1>
-          {subtitle ? <p className="mt-1.5 text-[15px] text-zinc-400">{subtitle}</p> : null}
+          {subtitle ? <p className="mt-2 text-[14px] text-ce-ink-2">{subtitle}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>

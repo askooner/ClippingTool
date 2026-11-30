@@ -76,12 +76,12 @@ export function TrimWidget({
   const duration = Math.max(0, end - start);
 
   return (
-    <div className="rounded-md border border-zinc-800 bg-zinc-950">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+    <div className="rounded-md border border-ce-rule bg-ce-surface">
+      <div className="flex items-center justify-between border-b border-ce-rule px-3 py-2">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-ce-ink-3">
           Trim
         </span>
-        <span className="text-[11px] text-zinc-600">
+        <span className="text-[11px] text-ce-ink-3">
           {status === "saving"
             ? "Saving…"
             : status === "saved"
@@ -121,12 +121,12 @@ function TrimRow({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 rounded border border-zinc-900 bg-black p-2">
+    <div className="flex items-center justify-between gap-2 rounded border border-ce-rule bg-black p-2">
       <div>
-        <div className="text-[10px] uppercase tracking-wide text-zinc-500">
+        <div className="text-[10px] uppercase tracking-wide text-ce-ink-3">
           {label}
         </div>
-        <div className="font-mono text-sm text-zinc-200">
+        <div className="font-mono text-sm text-ce-ink">
           {formatTimeExact(seconds)}
         </div>
       </div>
@@ -174,7 +174,7 @@ function NudgeButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="rounded border border-zinc-800 px-2 py-1 font-mono text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-50"
+      className="rounded border border-ce-rule px-2 py-1 font-mono text-[11px] text-ce-ink-2 hover:border-ce-rule-strong hover:text-white disabled:opacity-50"
     >
       {children}
     </button>

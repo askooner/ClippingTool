@@ -42,7 +42,7 @@ export default async function HomePage() {
         <h1 className="text-balance text-[28px] font-semibold leading-tight tracking-tight sm:text-[32px]">
           Turn a long video into clips
         </h1>
-        <p className="mb-6 mt-2 text-[15px] text-zinc-400">
+        <p className="mb-6 mt-2 text-[15px] text-ce-ink-2">
           Paste a YouTube link or drop a video file. We find the moments worth posting and write the captions.
         </p>
         <NewClipsComposer defaultClipLength={prefs.default_clip_length} />
@@ -55,10 +55,10 @@ export default async function HomePage() {
             ["Pick the best clips", "We transcribe it, find the moments, and write a caption for each."],
             ["Download or post", "Render with your style, then download or send to Typefully."],
           ].map(([t, d], i) => (
-            <li key={t} className="flex flex-col gap-1 rounded-2xl border border-zinc-800 p-4">
-              <span className="text-xs font-medium text-indigo-300">Step {i + 1}</span>
+            <li key={t} className="flex flex-col gap-1 rounded-[10px] border border-ce-rule p-4">
+              <span className="text-xs font-medium text-ce-ink">Step {i + 1}</span>
               <span className="text-[15px] font-semibold">{t}</span>
-              <span className="text-[13px] text-zinc-400">{d}</span>
+              <span className="text-[13px] text-ce-ink-2">{d}</span>
             </li>
           ))}
         </ol>
@@ -88,7 +88,7 @@ export default async function HomePage() {
         <HomeSection
           title="Recent"
           action={
-            <Link href="/library" className="text-[13px] text-zinc-400 hover:text-white">
+            <Link href="/library" className="text-[13px] text-ce-ink-2 hover:text-white">
               See all in Library →
             </Link>
           }
@@ -118,7 +118,7 @@ function HomeSection({
       <div className="mb-4 flex items-baseline justify-between gap-4">
         <h2 className="text-lg font-semibold">
           {title}
-          {count ? <span className="ml-2 text-sm font-normal text-zinc-500">{count}</span> : null}
+          {count ? <span className="ml-2 text-sm font-normal text-ce-ink-3">{count}</span> : null}
         </h2>
         {action}
       </div>
