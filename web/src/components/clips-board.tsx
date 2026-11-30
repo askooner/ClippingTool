@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import {
+  cancelRender,
   getSourcePreviewUrl,
   markClipDownloaded,
   regenerateClipCaption,
@@ -22,6 +23,7 @@ import {
   updateClipStyle,
 } from "@/app/actions/projects";
 import { ClipPreview } from "@/components/clip-preview";
+import { ClipTile } from "@/components/clip-tile";
 import {
   DEFAULT_STYLE,
   StylePanel,
@@ -62,6 +64,8 @@ export type BoardClip = {
   caption_x: string | null;
   // Claude's 1-5 strength estimate; null on older clips.
   score?: number | null;
+  downloaded_at?: string | null;
+  posted_at?: string | null;
   // Caption guide output: hook options (recommended first) and what a
   // human should verify before posting.
   caption_hooks?: string[] | null;
@@ -105,6 +109,36 @@ export function ClipsBoard({
     defaultStyle ?? DEFAULT_STYLE,
   );
   const [preview, setPreview] = useState<SourcePreview | null>(null);
+
+  // The page re-polls every few seconds while rendering, and each poll
+  // signs fresh URLs. Keep the first URL per clip so videos don't
+  // reload (and hover previews don't restart) on every poll.
+  const [urls, setUrls] = useState(signedUrls);
+  useEffect(() => {
+    setUrls((prev) => ({ ...signedUrls, ...prev }));
+  }, [signedUrls]);
+
+  // Clips that finish while you're on the page get a moment of
+  // recognition, and the tab title says so if you're elsewhere.
+  const prevStatus = useRef<Record<string, string>>({});
+  const [fresh, setFresh] = useState<Record<string, true>>({});
+  useEffect(() => {
+    const done: string[] = [];
+    for (const c of initialClips) {
+      const was = prevStatus.current[c.id];
+      if (was && was !== "done" && c.render_status === "done") done.push(c.id);
+      prevStatus.current[c.id] = c.render_status;
+    }
+    if (!done.length) return;
+    setFresh((f) => ({ ...f, ...Object.fromEntries(done.map((id) => [id, true as const])) }));
+    const base = document.title.replace(/^✓ \d+ ready · /, "");
+    document.title = `✓ ${done.length} ready · ${base}`;
+    const t = setTimeout(() => {
+      document.title = base;
+      setFresh({});
+    }, 20_000);
+    return () => clearTimeout(t);
+  }, [initialClips]);
 
   useEffect(() => {
     setClips(initialClips);
@@ -175,7 +209,12 @@ export function ClipsBoard({
     return () => window.removeEventListener("keydown", onKey);
   }, [clips, focused, openClip]);
 
-  const candidates = clips.filter((c) => c.render_status !== "done");
+  // Once sent to render, a clip leaves the picking list and shows up
+  // under "Rendering", then "Ready": one place per stage.
+  const isRendering = (c: BoardClip) =>
+    c.render_status === "rendering" || (c.selected && c.render_status === "pending" && rendering);
+  const candidates = clips.filter((c) => c.render_status !== "done" && !isRendering(c));
+  const inRender = clips.filter(isRendering);
   const selectedCount = clips.filter(
     (c) =>
       c.selected &&
@@ -188,10 +227,36 @@ export function ClipsBoard({
       (c.selected && c.render_status === "pending" && rendering),
   ).length;
 
+  // Captions are written on demand (one Claude call each), only for
+  // clips someone actually wants. Ticking a clip without one starts it.
+  const [writing, setWriting] = useState<Record<string, true>>({});
+  const [captionError, setCaptionError] = useState<string | null>(null);
+  const writeCaption = useCallback(async (clipId: string) => {
+    setWriting((w) => ({ ...w, [clipId]: true }));
+    const res = await regenerateClipCaption(clipId);
+    setWriting((w) => {
+      const { [clipId]: _, ...rest } = w;
+      return rest;
+    });
+    if (res.ok && res.caption) {
+      setClips((prev) => prev.map((c) => (c.id === clipId ? { ...c, caption_x: res.caption! } : c)));
+    } else {
+      setCaptionError(
+        /credit balance/i.test(res.error ?? "")
+          ? "Couldn't write the caption: your Anthropic credits ran out."
+          : (res.error ?? "Couldn't write the caption."),
+      );
+    }
+  }, []);
+
   function toggle(clipId: string, next: boolean) {
     setClips((prev) =>
       prev.map((c) => (c.id === clipId ? { ...c, selected: next } : c)),
     );
+    const clip = clips.find((c) => c.id === clipId);
+    if (next && clip && !(clip.caption_x ?? "").trim() && !writing[clipId]) {
+      void writeCaption(clipId);
+    }
     startTransition(async () => {
       await toggleClipSelected(clipId, next);
     });
@@ -208,6 +273,13 @@ export function ClipsBoard({
     startTransition(async () => {
       await Promise.all(targets.map((c) => toggleClipSelected(c.id, next)));
     });
+    if (next) {
+      const queue = targets.filter((c) => !(c.caption_x ?? "").trim() && !writing[c.id]);
+      const run = async () => {
+        while (queue.length) await writeCaption(queue.shift()!.id);
+      };
+      void Promise.all([run(), run()]);
+    }
   }
 
   function patchClip(clipId: string, patch: Partial<BoardClip>) {
@@ -279,7 +351,7 @@ export function ClipsBoard({
         prevId={clips[idx - 1]?.id ?? null}
         nextId={clips[idx + 1]?.id ?? null}
         onOpen={openClip}
-        videoUrl={signedUrls[focused.id]}
+        videoUrl={urls[focused.id]}
         preview={preview}
         batchStyle={style}
         onToggle={(next) => toggle(focused.id, next)}
@@ -306,6 +378,10 @@ export function ClipsBoard({
 
   return (
     <div className={`flex flex-col gap-12 ${barVisible ? "pb-28" : ""}`}>
+      {inRender.length ? (
+        <RenderingSection clips={inRender} firstRender={ready.length === 0} />
+      ) : null}
+
       {ready.length ? (
         <section>
           <div className="mb-4 flex items-baseline justify-between gap-3">
@@ -313,19 +389,26 @@ export function ClipsBoard({
               Ready
               <span className="ml-2 text-sm font-normal text-zinc-500">{ready.length}</span>
             </h2>
-            <span className="text-[13px] text-zinc-500">Hover to preview · click to download or post</span>
+            <span className="text-[13px] text-zinc-500">Download or copy the caption right here. Click a clip to post or tweak it.</span>
           </div>
           {/* Justified rows: each rendered clip keeps its real shape. */}
           <ul className="flex flex-wrap gap-x-4 gap-y-6">
             {ready.map((c) => (
               <li key={c.id} className="min-w-0" style={justifiedStyle(ratioOf(c.aspect_ratio), 220)}>
-                <ClipCard
-                  aspect={c.aspect_ratio ?? style.aspect_ratio}
-                  clip={c}
-                  videoUrl={signedUrls[c.id]}
+                <ClipTile
+                  clip={{
+                    id: c.id,
+                    projectId,
+                    title: c.title,
+                    episode: null,
+                    duration: c.end_seconds - c.start_seconds,
+                    aspect: c.aspect_ratio ?? style.aspect_ratio,
+                    status: c.posted_at ? "posted" : c.downloaded_at ? "downloaded" : "ready",
+                    videoUrl: urls[c.id] ?? null,
+                    caption: c.caption_x,
+                  }}
                   onOpen={() => openClip(c.id)}
-                  onToggle={(next) => toggle(c.id, next)}
-                  disabled={rendering}
+                  fresh={!!fresh[c.id]}
                 />
               </li>
             ))}
@@ -341,7 +424,8 @@ export function ClipsBoard({
           onBulkToggle={bulkToggle}
           onOpen={openClip}
           onToggle={toggle}
-          onCaptionWritten={(id, cap) => patchClip(id, { caption_x: cap })}
+          writing={writing}
+          captionError={captionError}
           onRangeChange={(id, st, en) =>
             patchClip(id, { start_seconds: st, end_seconds: en, boundary_flag: null })
           }
@@ -354,15 +438,88 @@ export function ClipsBoard({
       {barVisible ? (
         <RenderBar
           selectedCount={selectedCount}
+          firstRender={ready.length === 0}
           inFlight={inFlight}
           error={error}
           rendering={rendering}
           style={style}
           onStyleChange={setStyle}
           onRender={onRender}
+          onStop={async () => {
+            const res = await cancelRender(projectId);
+            if (!res.ok) setError(res.error ?? "Couldn't stop the render.");
+            router.refresh();
+          }}
         />
       ) : null}
     </div>
+  );
+}
+
+/** Clips on their way: one card each, with honest timing. */
+function RenderingSection({ clips, firstRender }: { clips: BoardClip[]; firstRender: boolean }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  // When this browser first saw each clip rendering (survives reloads).
+  const [since, setSince] = useState<Record<string, number>>({});
+  useEffect(() => {
+    setSince((prev) => {
+      const next = { ...prev };
+      for (const c of clips) {
+        if (next[c.id]) continue;
+        const key = `clipengine.render.${c.id}`;
+        let t = Date.now();
+        try {
+          const saved = Number(window.sessionStorage.getItem(key));
+          if (saved) t = saved;
+          else window.sessionStorage.setItem(key, String(t));
+        } catch {
+          /* storage blocked */
+        }
+        next[c.id] = t;
+      }
+      return next;
+    });
+  }, [clips]);
+
+  return (
+    <section>
+      <div className="mb-4">
+        <h2 className="text-lg font-semibold">
+          Rendering
+          <span className="ml-2 text-sm font-normal text-zinc-500">{clips.length}</span>
+        </h2>
+        <p className="mt-0.5 text-[13px] text-zinc-500">
+          {firstRender
+            ? "The first render downloads the episode once, so it takes a few minutes. After that, about a minute per clip. You can leave; they'll be under Ready."
+            : "About a minute per clip. You can leave; they'll be under Ready."}
+        </p>
+      </div>
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {clips.map((c) => {
+          const secs = since[c.id] ? Math.max(0, Math.floor((now - since[c.id]) / 1000)) : 0;
+          return (
+            <li key={c.id} className="rounded-xl border border-zinc-800 bg-zinc-950 p-4">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="truncate text-[15px] font-medium">{c.title}</span>
+                <span className="flex-shrink-0 text-[13px] tabular-nums text-zinc-500">
+                  {formatClock(c.end_seconds - c.start_seconds)}
+                </span>
+              </div>
+              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-zinc-900">
+                <div className="h-full w-1/3 animate-[slide_1.6s_ease-in-out_infinite] rounded-full bg-indigo-500 motion-reduce:animate-none" />
+              </div>
+              <div className="mt-2 text-xs tabular-nums text-zinc-500">
+                {c.render_status === "pending" ? "Starting…" : `Rendering · ${formatClock(secs)}`}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -379,7 +536,8 @@ function ReviewList({
   onBulkToggle,
   onOpen,
   onToggle,
-  onCaptionWritten,
+  writing,
+  captionError,
   onRangeChange,
   preview,
   style,
@@ -390,7 +548,8 @@ function ReviewList({
   onBulkToggle: (next: boolean) => void;
   onOpen: (id: string) => void;
   onToggle: (id: string, next: boolean) => void;
-  onCaptionWritten: (id: string, caption: string) => void;
+  writing: Record<string, true>;
+  captionError: string | null;
   onRangeChange: (id: string, start: number, end: number) => void;
   preview: SourcePreview | null;
   style: RenderStyle;
@@ -398,7 +557,8 @@ function ReviewList({
 }) {
   const usable = candidates.filter((c) => c.end_seconds - c.start_seconds >= TOO_SHORT_S);
   const tooShort = candidates.filter((c) => c.end_seconds - c.start_seconds < TOO_SHORT_S);
-  const scored = usable.some((c) => typeof c.score === "number");
+  // A short list needs no "Top picks" split; only older long lists do.
+  const scored = usable.length > 8 && usable.some((c) => typeof c.score === "number");
   const top = usable.filter((c) => (c.score ?? 0) >= 4);
   const [view, setView] = useState<"top" | "all">(scored && top.length ? "top" : "all");
   const [showShort, setShowShort] = useState(false);
@@ -406,12 +566,17 @@ function ReviewList({
   const listed = showShort ? [...shown, ...tooShort] : shown;
   const speakers = new Set(candidates.map((c) => c.speaker_label).filter(Boolean));
   const showSpeaker = speakers.size > 1;
-  const missing = usable.filter((c) => !(c.caption_x ?? "").trim());
 
   // The clip playing in the side pane. Desktop reviews in place;
   // phones (no pane) open the full editor instead.
   const [activeId, setActiveId] = useState<string | null>(shown[0]?.id ?? null);
-  const active = listed.find((c) => c.id === activeId) ?? listed[0] ?? null;
+  // If the playing clip leaves the list (sent to render), move to the
+  // one that took its place instead of jumping back to the top.
+  const lastIdx = useRef(0);
+  const found = listed.findIndex((c) => c.id === activeId);
+  if (found >= 0) lastIdx.current = found;
+  const active =
+    (found >= 0 ? listed[found] : listed[Math.min(lastIdx.current, listed.length - 1)]) ?? null;
   const rowRefs = useRef<Record<string, HTMLLIElement | null>>({});
 
   function pick(id: string) {
@@ -487,7 +652,7 @@ function ReviewList({
         </div>
       </div>
 
-      {missing.length ? <MissingCaptions clips={missing} onWritten={onCaptionWritten} /> : null}
+      {captionError ? <p className="text-[13px] text-red-300">{captionError}</p> : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <div className="flex min-w-0 flex-col gap-3">
@@ -536,6 +701,7 @@ function ReviewList({
             onToggle={(next) => onToggle(active.id, next)}
             onOpen={() => onOpen(active.id)}
             onRangeChange={(s, e) => onRangeChange(active.id, s, e)}
+            writing={!!writing[active.id]}
             disabled={disabled}
           />
         ) : null}
@@ -560,6 +726,7 @@ function ReviewPane({
   onToggle,
   onOpen,
   onRangeChange,
+  writing,
   disabled,
 }: {
   clip: BoardClip;
@@ -568,6 +735,7 @@ function ReviewPane({
   onToggle: (next: boolean) => void;
   onOpen: () => void;
   onRangeChange: (start: number, end: number) => void;
+  writing: boolean;
   disabled: boolean;
 }) {
   const effective: RenderStyle =
@@ -626,7 +794,11 @@ function ReviewPane({
           {caption ? (
             <p className="whitespace-pre-line text-[14px] leading-relaxed text-zinc-200">{caption}</p>
           ) : (
-            <p className="text-[13px] text-zinc-500">No caption yet. Use “Write missing captions” above.</p>
+            <p className="text-[13px] text-zinc-500">
+              {writing
+                ? "Writing the caption… about 30 seconds."
+                : "The post caption is written when you add this clip, so you only pay for clips you keep."}
+            </p>
           )}
         </div>
 
@@ -635,69 +807,6 @@ function ReviewPane({
         </button>
       </div>
     </aside>
-  );
-}
-
-/** Missing captions, explained in one line, with one button to fix. */
-function MissingCaptions({
-  clips,
-  onWritten,
-}: {
-  clips: BoardClip[];
-  onWritten: (id: string, caption: string) => void;
-}) {
-  const [done, setDone] = useState(0);
-  const [running, setRunning] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  async function run() {
-    setErr(null);
-    setRunning(true);
-    setDone(0);
-    // Two at a time: fast enough, gentle on rate limits.
-    const queue = [...clips];
-    let failed: string | null = null;
-    async function worker() {
-      while (queue.length && !failed) {
-        const c = queue.shift()!;
-        const res = await regenerateClipCaption(c.id);
-        if (res.ok && res.caption) {
-          onWritten(c.id, res.caption);
-          setDone((n) => n + 1);
-        } else {
-          failed = res.error ?? "A caption couldn't be written.";
-        }
-      }
-    }
-    await Promise.all([worker(), worker()]);
-    setRunning(false);
-    if (failed) setErr(failed);
-  }
-
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-      <span className="text-zinc-300">
-        {clips.length} clip{clips.length === 1 ? " has" : "s have"} no caption
-      </span>
-      <span className="text-zinc-500">
-        {err
-          ? /credit balance/i.test(err)
-            ? "Anthropic credits ran out. Top up, then try again."
-            : err
-          : running
-            ? `Writing… ${done} of ${clips.length}`
-            : null}
-      </span>
-      <button
-        type="button"
-        onClick={run}
-        disabled={running}
-        className="font-medium text-indigo-300 hover:text-indigo-200 disabled:opacity-50"
-      >
-        {running ? "" : err ? "Try again" : "Write them"}
-      </button>
-    </div>
   );
 }
 
@@ -768,8 +877,12 @@ const ClipRow = forwardRef<
             {formatClock(duration)}
           </span>
         </span>
-        <span className={`mt-1 line-clamp-2 text-[13px] leading-snug ${noCaption ? "italic text-zinc-600" : "text-zinc-500"}`}>
-          {noCaption ? "No caption yet" : hookLine(clip)}
+        <span className={`mt-1 line-clamp-2 text-[13px] leading-snug text-zinc-500`}>
+          {noCaption
+            ? clip.pull_quote
+              ? `“${clip.pull_quote}”`
+              : (clip.transcript_excerpt ?? "")
+            : hookLine(clip)}
         </span>
         {(clip.score ?? 0) >= 5 || busy || queued || st || (showSpeaker && clip.speaker_label) ? (
           <span className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-medium">
@@ -816,159 +929,30 @@ function hookLine(c: BoardClip): string {
   return c.pull_quote ? `“${c.pull_quote}”` : (c.transcript_excerpt ?? "");
 }
 
-function ClipCard({
-  aspect,
-  clip,
-  videoUrl,
-  onOpen,
-  onToggle,
-  disabled,
-}: {
-  aspect: string;
-  clip: BoardClip;
-  videoUrl: string | undefined;
-  onOpen: () => void;
-  onToggle: (next: boolean) => void;
-  disabled: boolean;
-}) {
-  const done = clip.render_status === "done";
-  const busy = clip.render_status === "rendering";
-  const queued = clip.render_status === "pending" && clip.selected && !done;
-  const st = clipStatus(clip);
-  const duration = clip.end_seconds - clip.start_seconds;
-  const canSelect = !done && !busy;
-  const videoRef = useRef<HTMLVideoElement>(null);
-  function preview(play: boolean) {
-    const v = videoRef.current;
-    if (!v) return;
-    if (play) v.play().catch(() => {});
-    else v.pause();
-  }
-
-  return (
-    <div
-      className={`group relative flex h-full flex-col overflow-hidden rounded-2xl border bg-zinc-950 transition ${
-        clip.selected && canSelect
-          ? "border-indigo-500 ring-1 ring-indigo-500"
-          : "border-zinc-800 hover:border-zinc-600"
-      }`}
-    >
-      <button
-        type="button"
-        onClick={onOpen}
-        onMouseEnter={() => preview(true)}
-        onMouseLeave={() => preview(false)}
-        style={{ aspectRatio: ratioOf(aspect) }}
-        className="relative block w-full overflow-hidden bg-zinc-900 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
-        aria-label={`Open clip ${clip.candidate_index}: ${clip.title}`}
-      >
-        {done && videoUrl ? (
-          <video
-            ref={videoRef}
-            src={`${videoUrl}#t=0.5`}
-            preload="metadata"
-            muted
-            playsInline
-            loop
-            className="absolute inset-0 h-full w-full object-cover"
-          />
-        ) : (
-          // Not rendered yet: the clip's own hook, not the episode thumbnail.
-          <div className="absolute inset-0 flex flex-col justify-end gap-2 bg-gradient-to-b from-zinc-900 to-black p-3.5">
-            <span
-              aria-hidden
-              className="text-3xl leading-none text-indigo-400/70"
-            >
-              &ldquo;
-            </span>
-            <p
-              className={`${ratioOf(aspect) > 1 ? "line-clamp-3" : "line-clamp-[8]"} text-[14px] font-medium leading-snug text-zinc-100`}
-            >
-              {hookLine(clip)}
-            </p>
-          </div>
-        )}
-        <span className="absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] text-white">
-          {formatClock(duration)}
-        </span>
-      </button>
-
-      {canSelect ? (
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={clip.selected}
-          aria-label={clip.selected ? "Remove from render" : "Add to render"}
-          onClick={() => onToggle(!clip.selected)}
-          disabled={disabled}
-          className={`absolute left-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-md border-2 transition ${
-            clip.selected
-              ? "border-indigo-500 bg-indigo-500 text-white"
-              : "border-white/70 bg-black/40 text-transparent hover:border-white"
-          }`}
-        >
-          <svg
-            viewBox="0 0 12 12"
-            className="h-3.5 w-3.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M2 6.5l2.5 2.5L10 3" />
-          </svg>
-        </button>
-      ) : null}
-
-      {busy || queued || st ? (
-        <span
-          className={`pointer-events-none absolute right-2.5 top-2.5 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold shadow ${
-            busy || queued ? TONE_OVERLAY.work : TONE_OVERLAY[st!.tone]
-          }`}
-        >
-          {busy || queued ? (
-            <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white motion-reduce:animate-none" />
-          ) : null}
-          {busy ? "Rendering…" : queued ? "Queued" : st!.label}
-        </span>
-      ) : null}
-
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex flex-1 flex-col gap-0.5 p-3 text-left"
-      >
-        <span className="line-clamp-2 text-[13px] font-semibold leading-snug text-white group-hover:text-indigo-100">
-          {clip.title}
-        </span>
-        <span className="truncate text-xs text-zinc-500">
-          {formatTime(clip.start_seconds)}
-          {clip.speaker_label ? ` · ${clip.speaker_label}` : ""}
-        </span>
-      </button>
-    </div>
-  );
-}
-
 function RenderBar({
   selectedCount,
+  firstRender,
   inFlight,
   error,
   rendering,
   style,
   onStyleChange,
   onRender,
+  onStop,
 }: {
   selectedCount: number;
+  firstRender: boolean;
   inFlight: number;
   error: string | null;
   rendering: boolean;
   style: RenderStyle;
   onStyleChange: (next: RenderStyle) => void;
   onRender: () => void;
+  onStop: () => Promise<void>;
 }) {
   const [styleOpen, setStyleOpen] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const cs = style.caption_style;
   const fontName =
     { anton: "Anton", inter: "Bold", "sans-bold": "Sans Bold", sans: "Sans" }[
@@ -1008,7 +992,11 @@ function RenderBar({
               <span className="font-semibold text-white">
                 {selectedCount} selected
               </span>{" "}
-              · about {Math.max(2, selectedCount * 2)} min
+              · about {firstRender ? 4 + selectedCount : Math.max(1, selectedCount)} min
+            </span>
+          ) : confirmStop ? (
+            <span className="text-zinc-300">
+              Stop and go back to picking? A clip already mid-render may still finish.
             </span>
           ) : (
             <span className="text-zinc-400">
@@ -1038,6 +1026,32 @@ function RenderBar({
                 <path d={styleOpen ? "m3 7.5 3-3 3 3" : "m3 4.5 3 3 3-3"} />
               </svg>
             </button>
+          ) : null}
+          {inFlight > 0 && selectedCount === 0 ? (
+            confirmStop ? (
+              <>
+                <button type="button" onClick={() => setConfirmStop(false)} className={btn.secondaryM} disabled={stopping}>
+                  Keep going
+                </button>
+                <button
+                  type="button"
+                  disabled={stopping}
+                  onClick={async () => {
+                    setStopping(true);
+                    await onStop();
+                    setStopping(false);
+                    setConfirmStop(false);
+                  }}
+                  className="inline-flex h-10 items-center rounded-lg bg-red-500 px-4 text-sm font-medium text-white hover:bg-red-400 disabled:opacity-50"
+                >
+                  {stopping ? "Stopping…" : "Yes, stop"}
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => setConfirmStop(true)} className={btn.secondaryM}>
+                Stop rendering
+              </button>
+            )
           ) : null}
           {selectedCount > 0 ? (
             <button

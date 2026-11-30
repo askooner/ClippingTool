@@ -343,6 +343,7 @@ def analyze_project(project_id: str) -> dict:
                 video_uploader=video_uploader,
                 video_chapters=video_chapters,
                 length_pref=project.get("clip_length_pref"),
+                taste=_user_taste(sb, user_id, project_id),
                 stash_key=project_id,
             )
             print(
@@ -357,28 +358,39 @@ def analyze_project(project_id: str) -> dict:
             flagged = sum(1 for c in clips if c.get("boundary_flag"))
             print(f"[{project_id}] {len(clips)} clips after boundary passes · {flagged} flagged")
 
-            # Captions are written per clip AFTER boundaries are final,
-            # so every quote comes from the exact range that renders.
-            _set_stage(sb, project_id, "captions")
+            # Scores are a ranking. Claude grades generously, so enforce
+            # it here: top ~25% stay 5, up to 40% total are 4+, rest 3.
+            # Hard shortlist: the strongest few, never a long list.
+            cap = 10 if (duration_secs or 0) > 2 * 3600 else 7
+            if len(clips) > cap:
+                keep = set(sorted(range(len(clips)),
+                                  key=lambda i: -(_clamp_score(clips[i].get("strength")) or 0))[:cap])
+                print(f"[{project_id}] shortlist: kept {cap} of {len(clips)} clips", flush=True)
+                clips = [c for i, c in enumerate(clips) if i in keep]
 
-            def _on_caption_progress(done: int, total: int) -> None:
-                try:
-                    sb.table("projects").update({
-                        "analyze_stage_pct": int(done * 100 / max(1, total)),
-                    }).eq("id", project_id).execute()
-                except Exception as e:  # progress is cosmetic
-                    print(f"[{project_id}] caption progress update failed: {e}", flush=True)
+            # With a 5-7 clip shortlist, captions for every clip are cheap.
+            top = clips
+            if top:
+                _set_stage(sb, project_id, "captions")
 
-            _write_captions_for_clips(
-                clips, sentences,
-                on_progress=_on_caption_progress,
-                episode_title=episode_title,
-                channel=video_uploader,
-                speakers_note=speakers_note,
-                video_description=video_description,
-                source_url=source_url_ctx,
-                log=lambda m: print(f"[{project_id}] {m}", flush=True),
-            )
+                def _on_caption_progress(done: int, total: int) -> None:
+                    try:
+                        sb.table("projects").update({
+                            "analyze_stage_pct": int(done * 100 / max(1, total)),
+                        }).eq("id", project_id).execute()
+                    except Exception as e:  # progress is cosmetic
+                        print(f"[{project_id}] caption progress update failed: {e}", flush=True)
+
+                _write_captions_for_clips(
+                    top, sentences,
+                    on_progress=_on_caption_progress,
+                    episode_title=episode_title,
+                    channel=video_uploader,
+                    speakers_note=speakers_note,
+                    video_description=video_description,
+                    source_url=source_url_ctx,
+                    log=lambda m: print(f"[{project_id}] {m}", flush=True),
+                )
 
             # Fresh client + retry: the clips insert is the one write
             # that throws away the whole (expensive) analyze run if it
@@ -1073,6 +1085,12 @@ def _yt_dlp_video_full(url: str, out: Path) -> None:
         "-f",
         # Same hardened waterfall as _yt_dlp_segment — audio-only can
         # never win because every fallback carries [vcodec!=none].
+        # Plain HTTPS DASH H.264 first. Without the protocol filter,
+        # yt-dlp picks YouTube's "Premium" 1080p HLS stream (format 616):
+        # ~3x the bytes, fetched in tiny fragments, so a 42-min episode
+        # took 45+ min and ~1.6 GB of paid proxy bandwidth.
+        "bestvideo[height<=1080][vcodec^=avc1][protocol=https]+bestaudio[ext=m4a][protocol=https]/"
+        "bestvideo[height<=1080][protocol=https]+bestaudio[protocol=https]/"
         "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/"
         "bestvideo[height<=1080]+bestaudio/"
         "best[ext=mp4][vcodec!=none][acodec!=none]/"
@@ -1633,6 +1651,48 @@ def _ask_claude_json(system: str, user: str, max_tokens: int) -> Any:
     return clipping.parse_json_loose(text)
 
 
+def _user_taste(sb, user_id: str, project_id: str) -> dict | None:
+    """The user's own picks as few-shot taste examples: up to 25 clips
+    they rendered (newest first) and up to 15 they skipped, taken from
+    episodes where they rendered something (so a skip was a real
+    choice). Never blocks analyze."""
+    try:
+        rows = (
+            sb.table("clips")
+            .select("project_id, title, pull_quote, speaker_label, render_status, selected, created_at")
+            .eq("user_id", user_id)
+            .neq("project_id", project_id)
+            .order("created_at", desc=True)
+            .limit(600)
+            .execute()
+            .data
+            or []
+        )
+    except Exception as e:
+        print(f"[taste] lookup failed (non-fatal): {e}", flush=True)
+        return None
+
+    def line(r: dict) -> str:
+        who = f"{r['speaker_label']}: " if r.get("speaker_label") else ""
+        q = (r.get("pull_quote") or "").strip()
+        q = f' ("{q[:140]}")' if q else ""
+        return f"{who}{r.get('title') or ''}{q}"
+
+    liked = [r for r in rows if r.get("render_status") == "done"]
+    chosen_projects = {r["project_id"] for r in liked}
+    skipped = [
+        r for r in rows
+        if r["project_id"] in chosen_projects
+        and r.get("render_status") != "done" and not r.get("selected")
+    ]
+    # Spread skips across episodes instead of 15 from one.
+    skipped = skipped[::max(1, len(skipped) // 15)][:15]
+    if not liked:
+        return None
+    print(f"[taste] {len(liked[:25])} rendered + {len(skipped)} skipped examples", flush=True)
+    return {"liked": [line(r) for r in liked[:25]], "skipped": [line(r) for r in skipped]}
+
+
 def _call_claude(
     transcript: str,
     speakers_note: str | None,
@@ -1643,6 +1703,7 @@ def _call_claude(
     video_chapters: list[dict] | None = None,
     length_pref: str | None = None,
     stash_key: str | None = None,
+    taste: dict | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Returns (project_title, clips). project_title may be None if
     Claude returned the older array-only shape.
@@ -1688,6 +1749,7 @@ def _call_claude(
                     video_uploader=video_uploader,
                     video_chapters=video_chapters,
                     length_pref=length_pref,
+                    taste=taste,
                 ),
             }
         ],
@@ -1829,7 +1891,7 @@ def _clip_sentences(c: dict, sentences: list[dict]) -> list[dict]:
     return clip_sents
 
 
-CAPTION_SEARCH_MAX_USES = 3
+CAPTION_SEARCH_MAX_USES = 1  # search results dominate input tokens
 
 
 def _write_caption(
@@ -1871,7 +1933,10 @@ def _write_caption(
     for attempt in range(6):
         forced = attempt >= 4 or len(tools) == 1
         kwargs: dict = dict(
-            model=CLAUDE_MODEL, max_tokens=8000, system=CAPTION_SYSTEM,
+            model=CLAUDE_MODEL, max_tokens=8000,
+            # The guide is identical on every call: cache it.
+            system=[{"type": "text", "text": CAPTION_SYSTEM,
+                     "cache_control": {"type": "ephemeral"}}],
             tools=tools, messages=messages,
         )
         if forced:
@@ -1920,6 +1985,23 @@ def _write_caption(
         "caption_hooks": _strs(data.get("hooks")) or None,
         "caption_notes": {"checks": checks, "sources": _strs(data.get("sources"))},
     }
+
+
+def _rank_strengths(clips: list[dict]) -> None:
+    """Turn Claude's grades into a ranking, in place. Order by its score
+    (ties keep transcript order); the top 25% (at least 1) get 5, up to
+    40% total get 4, everyone else is capped at 3. Never raises a score."""
+    n = len(clips)
+    if not n:
+        return
+    order = sorted(range(n), key=lambda i: -(_clamp_score(clips[i].get("strength")) or 0))
+    fives = max(1, round(n * 0.25))
+    fours = max(fives, round(n * 0.40))
+    for rank, i in enumerate(order):
+        cap = 5 if rank < fives else 4 if rank < fours else 3
+        cur = _clamp_score(clips[i].get("strength"))
+        if cur is not None:
+            clips[i]["strength"] = min(cur, cap)
 
 
 def _write_captions_for_clips(

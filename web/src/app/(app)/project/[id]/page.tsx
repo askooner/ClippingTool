@@ -124,7 +124,7 @@ async function BoardView({ projectId }: { projectId: string }) {
     "id, candidate_index, title, start_seconds, end_seconds, speaker_label, transcript_excerpt, transcript_raw, transcript_segments, pull_quote, selected, aspect_ratio, caption_style, style_locked, render_status, error_message, boundary_flag, caption_x, caption_instagram, caption_youtube, caption_linkedin";
   const withGuide = await supabase
     .from("clips")
-    .select(`${base}, caption_hooks, caption_notes, score`)
+    .select(`${base}, caption_hooks, caption_notes, score, downloaded_at, posted_at`)
     .eq("project_id", projectId)
     .order("candidate_index");
   // Falls back if migration 0019 (caption_hooks/notes) isn't applied.

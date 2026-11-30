@@ -31,12 +31,29 @@ const STATUS: Record<ClipTileData["status"], { label: string; cls: string } | nu
  * muted preview; click opens it in the editor. Actions stay quiet so
  * the clips, not the buttons, carry the page.
  */
-export function ClipTile({ clip }: { clip: ClipTileData }) {
+export function ClipTile({
+  clip,
+  onOpen,
+  fresh,
+}: {
+  clip: ClipTileData;
+  /** Open in place (project page) instead of navigating. */
+  onOpen?: () => void;
+  /** Just finished rendering while you watched: say so. */
+  fresh?: boolean;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [copied, setCopied] = useState(false);
   const [dl, setDl] = useState<"idle" | "busy" | "done">(clip.status === "downloaded" ? "done" : "idle");
   const href = `/project/${clip.projectId}?clip=${clip.id}`;
-  const st = STATUS[clip.status];
+  const st = fresh ? { label: "Just finished", cls: "bg-emerald-400 text-black" } : STATUS[clip.status];
+  const openHere = onOpen
+    ? (e: React.MouseEvent) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        onOpen();
+      }
+    : undefined;
 
   function preview(play: boolean) {
     const v = videoRef.current;
@@ -73,12 +90,13 @@ export function ClipTile({ clip }: { clip: ClipTileData }) {
     <div className="group flex min-w-0 flex-col gap-2">
       <Link
         href={href}
+        onClick={openHere}
         onMouseEnter={() => preview(true)}
         onMouseLeave={() => preview(false)}
         onFocus={() => preview(true)}
         onBlur={() => preview(false)}
         style={{ aspectRatio: ratioOf(clip.aspect) }}
-        className="relative block w-full overflow-hidden rounded-xl bg-zinc-900 outline-none ring-1 ring-white/5 transition group-hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-indigo-400"
+        className={`relative block w-full overflow-hidden rounded-xl bg-zinc-900 outline-none transition ${fresh ? "ring-2 ring-emerald-400" : "ring-1 ring-white/5"} group-hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-indigo-400`}
         aria-label={`Open ${clip.title}`}
       >
         {clip.videoUrl ? (
@@ -109,6 +127,7 @@ export function ClipTile({ clip }: { clip: ClipTileData }) {
         <div className="min-w-0 flex-1">
           <Link
             href={href}
+            onClick={openHere}
             className="line-clamp-2 text-[13px] font-medium leading-snug text-zinc-100 outline-none hover:text-white focus-visible:underline"
           >
             {clip.title}
