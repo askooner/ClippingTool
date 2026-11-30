@@ -116,3 +116,7 @@ Two phases:
 - `_maybe_finalize_project` — flips project.status back to "done" once
   every selected clip resolves. Handles both first-time render and
   come-back-and-render-more.
+
+## Design
+
+Before any UI change, read `DESIGN.md`. If a change conflicts with it, stop and ask instead of improvising.
