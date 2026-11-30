@@ -1,0 +1,11 @@
+{
+  "_note": "Files exempt from lint:design. Every entry needs a reason; new entries need design sign-off.",
+  "allow": [
+    { "glob": "src/components/style-panel.tsx", "reason": "User-chosen caption colours that get burned into the video (footage, not UI chrome)." },
+    { "glob": "src/components/style-preview.tsx", "reason": "Live preview of the user's caption colours over footage." },
+    { "glob": "src/components/clip-preview.tsx", "rules": ["raw-colour"], "reason": "Caption text-shadow drawn over footage in the preview." },
+    { "glob": "src/app/page.tsx", "reason": "Marketing landing page, out of scope for the app redesign." },
+    { "glob": "src/components/landing-demo.tsx", "reason": "Marketing landing page, out of scope for the app redesign." },
+    { "glob": "src/app/pricing/**", "reason": "Marketing pricing page, out of scope for the app redesign." }
+  ]
+}

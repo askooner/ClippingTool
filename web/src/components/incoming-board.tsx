@@ -140,7 +140,7 @@ export function IncomingBoard({
                   {channel}
                   <span className="ml-2 text-sm font-normal text-ce-ink-3">{items.length}</span>
                   {fresh ? (
-                    <span className="ml-2 rounded-full bg-ce-surface-2 px-2 py-0.5 text-xs font-medium text-ce-ink">
+                    <span className="ml-2 rounded-[3px] bg-ce-surface-2 px-2 py-0.5 text-xs font-medium text-ce-ink">
                       {fresh} new since your last visit
                     </span>
                   ) : null}

@@ -171,7 +171,7 @@ export function VideoPlayer({ src }: { src: string }) {
           onClick={toggle}
           className="absolute inset-0 flex items-center justify-center bg-black/20 transition hover:bg-black/30"
         >
-          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/90 text-black ">
+          <span className="flex h-16 w-16 items-center justify-center rounded-[3px] bg-white/90 text-black ">
             <svg viewBox="0 0 24 24" className="h-7 w-7" fill="currentColor">
               <path d="M8 5v14l11-7z" />
             </svg>
@@ -280,18 +280,18 @@ function Scrubber({
         setDragging(true);
         onSeek(pctFromEvent(e.clientX));
       }}
-      className="group/scrub relative h-1.5 w-full cursor-pointer rounded-full bg-white/15"
+      className="group/scrub relative h-1.5 w-full cursor-pointer rounded-[3px] bg-white/15"
     >
       <div
-        className="absolute inset-y-0 left-0 rounded-full bg-white/25"
+        className="absolute inset-y-0 left-0 rounded-[3px] bg-white/25"
         style={{ width: `${buffered * 100}%` }}
       />
       <div
-        className="absolute inset-y-0 left-0 rounded-full bg-ce-ink"
+        className="absolute inset-y-0 left-0 rounded-[3px] bg-ce-ink"
         style={{ width: `${pct * 100}%` }}
       />
       <div
-        className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white  transition-all ${
+        className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-[3px] bg-white  transition-all ${
           dragging ? "h-3.5 w-3.5" : "h-2.5 w-2.5 group-hover/scrub:h-3.5 group-hover/scrub:w-3.5"
         }`}
         style={{ left: `${pct * 100}%` }}
@@ -315,7 +315,7 @@ function IconButton({
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="flex h-8 w-8 items-center justify-center rounded-full text-white/90 transition hover:bg-white/10"
+      className="flex h-8 w-8 items-center justify-center rounded-[3px] text-white/90 transition hover:bg-white/10"
     >
       {children}
     </button>

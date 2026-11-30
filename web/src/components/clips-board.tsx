@@ -903,15 +903,15 @@ const ClipRow = forwardRef<
               <span className="ce-meta text-ce-ink">● Kept</span>
             ) : null}
             {(clip.score ?? 0) >= 5 ? (
-              <span className="rounded-full bg-ce-surface-2 px-2 py-0.5 text-ce-ink">Top pick</span>
+              <span className="rounded-[3px] bg-ce-surface-2 px-2 py-0.5 text-ce-ink">Top pick</span>
             ) : null}
             {busy || queued ? (
-              <span className="rounded-full bg-ce-surface-2 px-2 py-0.5 text-ce-ink">
+              <span className="rounded-[3px] bg-ce-surface-2 px-2 py-0.5 text-ce-ink">
                 {busy ? "Rendering…" : "Queued"}
               </span>
             ) : st ? (
               <span
-                className={`rounded-full px-2 py-0.5 ${
+                className={`rounded-[3px] px-2 py-0.5 ${
                   st.tone === "bad" ? "bg-ce-surface-2 text-ce-ink" : "bg-ce-surface-2 text-ce-ink"
                 }`}
               >
@@ -1401,7 +1401,7 @@ function ClipActions({
   if (busy) {
     return (
       <div className="flex items-center gap-2 rounded-[10px] bg-ce-surface-2 px-3 py-2.5 text-[13px] text-ce-ink ring-1 ring-inset ring-ce-rule-strong">
-        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-ce-rule-strong border-t-ce-rule-strong motion-reduce:animate-none" />
+        <span className="h-3.5 w-3.5 animate-spin rounded-[3px] border-2 border-ce-rule-strong border-t-ce-rule-strong motion-reduce:animate-none" />
         Rendering. About 2 minutes. You can open other clips meanwhile.
       </div>
     );

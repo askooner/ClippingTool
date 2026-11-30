@@ -5,7 +5,9 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "lint:design": "node scripts/design-lint.mjs",
+    "lint": "tsc --noEmit && node scripts/design-lint.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.10.3",

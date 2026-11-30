@@ -110,7 +110,7 @@ h1,
   scrollbar-color: var(--ce-rule-strong) transparent;
 }
 
-/* Failed: the one permitted gradient syntax; it draws a hatch pattern. */
+/* Failed: a 45° hatch pattern (the only permitted use of that syntax). */
 .ce-hatch {
   background-image: repeating-linear-gradient(
     45deg,

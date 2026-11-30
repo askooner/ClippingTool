@@ -106,10 +106,10 @@ export function ProcessingCard({
           <div className="line-clamp-2 text-lg font-semibold leading-snug">{title}</div>
           <div className="flex flex-wrap gap-2 text-xs text-ce-ink-2">
             {durationSecs ? (
-              <span className="rounded-full bg-ce-surface-2 px-2.5 py-1">{formatClock(durationSecs)} of video</span>
+              <span className="rounded-[3px] bg-ce-surface-2 px-2.5 py-1">{formatClock(durationSecs)} of video</span>
             ) : null}
             {elapsed > 0 ? (
-              <span className="rounded-full bg-ce-surface-2 px-2.5 py-1">Running {formatDuration(elapsed)}</span>
+              <span className="rounded-[3px] bg-ce-surface-2 px-2.5 py-1">Running {formatDuration(elapsed)}</span>
             ) : null}
           </div>
         </div>
@@ -142,7 +142,7 @@ export function ProcessingCard({
           return (
             <li key={s.key} className="flex items-center gap-2 text-[13px]">
               <span
-                className={`flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full ${
+                className={`flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-[3px] ${
                   state === "done"
                     ? "bg-ce-surface-2 text-ce-ink"
                     : state === "now"

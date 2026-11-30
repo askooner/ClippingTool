@@ -521,7 +521,7 @@ function TransportBar({
           type="button"
           onClick={onTogglePlay}
           aria-label={playing ? "Pause" : "Play"}
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:bg-white/90"
+          className="flex h-8 w-8 items-center justify-center rounded-[3px] bg-white text-black hover:bg-white/90"
         >
           {playing ? (
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
@@ -686,7 +686,7 @@ function Timeline({
           className="absolute top-0 flex h-full w-3 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-l bg-ce-ink"
           style={{ left: `${startPct}%` }}
         >
-          <span className="h-4 w-0.5 rounded-full bg-white/80" />
+          <span className="h-4 w-0.5 rounded-[3px] bg-white/80" />
         </div>
         {/* End handle */}
         <div
@@ -698,14 +698,14 @@ function Timeline({
           className="absolute top-0 flex h-full w-3 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-r bg-ce-ink"
           style={{ left: `${endPct}%` }}
         >
-          <span className="h-4 w-0.5 rounded-full bg-white/80" />
+          <span className="h-4 w-0.5 rounded-[3px] bg-white/80" />
         </div>
         {/* Playhead */}
         <div
           className="pointer-events-none absolute top-0 h-full w-[2px] -translate-x-1/2 bg-white"
           style={{ left: `${currentPct}%` }}
         >
-          <span className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-white " />
+          <span className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rounded-[3px] bg-white " />
         </div>
       </div>
     </div>

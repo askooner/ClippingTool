@@ -279,7 +279,7 @@ export function NewClipsComposer({
             className={`rounded-[10px] border border-dashed px-4 py-4 text-sm transition ${
               dragOver
                 ? "border-ce-ink bg-ce-surface-2 text-ce-ink"
-                : "border-ce-rule text-ce-ink-3 hover:border-ce-rule-strong hover:text-ce-ink-2"
+                : "border-ce-rule text-ce-ink-2 hover:border-ce-rule-strong hover:text-ce-ink"
             }`}
           >
             or drop a video file here · MP4, MOV, MP3 up to 5 GB
@@ -359,7 +359,7 @@ export function NewClipsComposer({
               </div>
             </div>
             {progress !== null ? (
-              <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-ce-surface-2">
+              <div className="mt-4 h-1.5 overflow-hidden rounded-[3px] bg-ce-surface-2">
                 <div className="h-full bg-ce-ink transition-all" style={{ width: `${progress}%` }} />
               </div>
             ) : null}

@@ -126,7 +126,7 @@ function PushDialog({
         {result ? (
           <div className="flex flex-col gap-4 p-5 text-sm">
             <div className="flex items-start gap-3 rounded-md border border-ce-rule-strong bg-ce-surface-2 p-3">
-              <span className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-ce-surface-2">
+              <span className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-[3px] bg-ce-surface-2">
                 <svg viewBox="0 0 12 12" className="h-3 w-3 text-ce-ink">
                   <path
                     d="M2 6.5l2.5 2.5L10 3"

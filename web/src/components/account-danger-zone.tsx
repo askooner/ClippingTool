@@ -101,7 +101,7 @@ function DeleteAccountDialog({
         className="ce-pop relative w-full max-w-md overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface "
       >
         <div className="p-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-ce-surface-2">
+          <div className="flex h-9 w-9 items-center justify-center rounded-[3px] bg-ce-surface-2">
             <svg
               viewBox="0 0 24 24"
               className="h-5 w-5 text-ce-ink"

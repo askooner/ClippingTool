@@ -364,7 +364,7 @@ function ProjectMenu({
             setOpen((prev) => !prev);
           }}
           aria-label="Project menu"
-          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white/80 hover:bg-black/80"
+          className="flex h-7 w-7 items-center justify-center rounded-[3px] border border-white/20 bg-black/60 text-white/80 hover:bg-black/80"
         >
           <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="currentColor">
             <circle cx="4" cy="10" r="1.6" />
@@ -462,7 +462,7 @@ function ConfirmDeleteDialog({
         className="ce-pop relative w-full max-w-md overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface "
       >
         <div className="p-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-ce-surface-2">
+          <div className="flex h-9 w-9 items-center justify-center rounded-[3px] bg-ce-surface-2">
             <svg
               viewBox="0 0 24 24"
               className="h-5 w-5 text-ce-ink"

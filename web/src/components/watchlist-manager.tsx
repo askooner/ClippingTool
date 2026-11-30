@@ -132,7 +132,7 @@ export function WatchlistManager({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`inline-flex h-2 w-2 flex-shrink-0 rounded-full ${
+                    className={`inline-flex h-2 w-2 flex-shrink-0 rounded-[3px] ${
                       f.active ? "bg-ce-ink" : "bg-ce-rule-strong"
                     }`}
                   />
