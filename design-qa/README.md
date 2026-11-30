@@ -11,8 +11,25 @@ Branch `design/mono`. Visual-only reskin. Commits per phase:
   - `.ce-hatch` in `globals.css`: the permitted Failed hatch pattern.
 - Exempt by decision: `style-panel.tsx` / `style-preview.tsx` (user-chosen caption colours burned into video), marketing `app/page.tsx` + `landing-demo.tsx`, `/pricing`.
 
-## Screenshots
-Not captured: no browser control in this session. `before/` and `after/` are empty. Capture with the dev server at 1440×900 per route (`git stash`/checkout `39d1210` for before).
+## Screenshots (1440 wide, captured in Chrome)
+| Route | Before | After |
+|---|---|---|
+| home | ![](before/home.jpg) | ![](after/home.jpg) |
+| library | ![](before/library.jpg) | ![](after/library.jpg) |
+| clips-ready | ![](before/clips-ready.jpg) | ![](after/clips-ready.jpg) |
+| clips-all | ![](before/clips-all.jpg) | ![](after/clips-all.jpg) |
+| feeds | ![](before/feeds.jpg) | ![](after/feeds.jpg) |
+| feeds-sources | ![](before/feeds-sources.jpg) | ![](after/feeds-sources.jpg) |
+| settings | ![](before/settings.jpg) | ![](after/settings.jpg) |
+| project | ![](before/project.jpg) | ![](after/project.jpg) |
+
+Responsive: `after/clips-900.jpg` (3-column wall), `after/home-narrow.jpg`, `after/project-narrow.jpg`. No horizontal scroll. Chrome won't size a window below ~673px, so true 390px needs DevTools device mode.
+
+## Browser QA
+- All routes render; `j`/`k` move the active clip and the player follows (pick list).
+- Paid/destructive buttons verified by code only, not clicked.
+- Console: one hydration error on `/settings` (Typefully "connected" date formatted differently on server vs browser). Present before the redesign too: pre-existing bug, ticket.
+- Network parity: not compared request-by-request; the diff has no data-fetching changes.
 
 ## Contrast
 - ink `#FFF`, ink-2 `#A3A3A3` on bg/surface: AA.
