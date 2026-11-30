@@ -57,7 +57,7 @@ export default async function ProjectPage({
     project.source_kind === "youtube_url" ? "YouTube" : "Uploaded file";
 
   return (
-    <div className="mx-auto w-full max-w-[1280px] px-4 pb-28 pt-6 sm:px-8 sm:pt-8">
+    <div className="mx-auto w-full max-w-[1280px] px-4 pb-[var(--ce-bottom-bar-space)] pt-6 sm:px-8 sm:pt-8">
       <AutoPoller status={project.status} />
 
       <FilmEdge />

@@ -658,7 +658,7 @@ function ReviewList({
 
       {captionError ? <p className="ce-error ce-error text-[13px] text-ce-ink">{captionError}</p> : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <div className="flex min-w-0 flex-col gap-3">
           <ul className="flex flex-col gap-1">
             {listed.map((c) => (
@@ -754,8 +754,11 @@ function ReviewPane({
   const duration = clip.end_seconds - clip.start_seconds;
 
   return (
-    <aside className="hidden min-w-0 lg:block">
-      <div className="sticky top-6 flex flex-col gap-4 rounded-[10px] border border-ce-rule bg-ce-surface p-4">
+    <aside className="hidden min-w-0 self-start lg:sticky lg:top-6 lg:block">
+      {/* Capped to the viewport: the player is pinned, the details scroll
+          inside (and never hand their scroll to the page). */}
+      <div className="ce-pane flex flex-col rounded-[10px] border border-ce-rule bg-ce-surface p-4">
+        <div className="ce-monitor flex-none">
         {preview ? (
           <ClipPreview
             clipId={clip.id}
@@ -773,7 +776,9 @@ function ReviewPane({
         ) : (
           <div className="aspect-video ce-pulse rounded-[10px] bg-ce-surface-2" />
         )}
+        </div>
 
+        <div className="mt-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-[17px] font-semibold leading-snug">{clip.title}</h3>
@@ -794,7 +799,7 @@ function ReviewPane({
           )}
         </div>
 
-        <div className="max-h-[260px] overflow-y-auto rounded-[10px] bg-ce-surface-2/60 p-4">
+        <div className="rounded-[10px] bg-ce-surface-2/60 p-4">
           {caption ? (
             <p className="whitespace-pre-line text-[14px] leading-relaxed text-ce-ink">{caption}</p>
           ) : (
@@ -809,6 +814,7 @@ function ReviewPane({
         <button type="button" onClick={onOpen} className="self-start text-[13px] text-ce-ink-2 hover:text-white">
           Edit caption, style, or transcript →
         </button>
+        </div>
       </div>
     </aside>
   );

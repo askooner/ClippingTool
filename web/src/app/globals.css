@@ -29,6 +29,8 @@
   --ce-text-small: 13px;
   --ce-text-meta: 11px;
 
+  --ce-bottom-bar-space: 104px;
+
   --background: var(--ce-bg);
   --foreground: var(--ce-ink);
 }
@@ -205,3 +207,17 @@ h1,
 @media (min-width: 900px) { .ce-wall { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 1200px) { .ce-wall { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (min-width: 1440px) { .ce-wall { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+/* Project page review pane: never taller than the viewport. */
+.ce-pane {
+  max-height: calc(100dvh - 24px - var(--ce-bottom-bar-space));
+}
+/* Shorter viewports: shrink the player (and its controls) instead of
+   cropping, so the clip details below always keep ~110px. No effect once
+   the viewport is tall enough for the column width. */
+.ce-monitor {
+  max-width: calc((100dvh - 460px) * 16 / 9);
+  min-width: min(100%, 360px);
+  margin-inline: auto;
+  width: 100%;
+}
