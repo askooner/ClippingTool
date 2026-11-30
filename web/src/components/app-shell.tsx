@@ -162,7 +162,7 @@ export function AppShell({
               >
                 {it.label}
                 {it.count ? (
-                  <span className="font-mono text-[11px] tabular-nums text-ce-ink-3">
+                  <span className="font-mono text-[11px] tabular-nums text-ce-ink-2">
                     {it.count}
                   </span>
                 ) : null}
@@ -191,7 +191,7 @@ function SideLink({ item, active }: { item: NavItem; active: boolean }) {
       <span className={active ? "text-ce-ink" : ""}>{item.icon}</span>
       <span className="flex-1">{item.label}</span>
       {item.count ? (
-        <span className="font-mono text-[11px] tabular-nums text-ce-ink-3">
+        <span className="font-mono text-[11px] tabular-nums text-ce-ink-2">
           {item.count > 99 ? "99+" : item.count}
         </span>
       ) : null}

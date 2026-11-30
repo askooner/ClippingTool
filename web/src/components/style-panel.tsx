@@ -137,7 +137,7 @@ export function StylePanel({
               className="w-12 bg-transparent py-1 text-[11px] text-white focus:outline-none disabled:opacity-50"
               title="Custom pixel size (40–320)"
             />
-            <span className="pr-1 text-[10px] text-ce-ink-3">px</span>
+            <span className="pr-1 text-[10px] text-ce-ink-2">px</span>
           </div>
         </div>
       </Row>
@@ -197,7 +197,7 @@ function Row({
 }) {
   return (
     <div className="grid grid-cols-[72px_1fr] items-center gap-3">
-      <div className="ce-meta text-ce-ink-3">
+      <div className="ce-meta text-ce-ink-2">
         {label}
       </div>
       <div className="min-w-0">{children}</div>
@@ -220,7 +220,7 @@ function ColorGroup({
 }) {
   return (
     <div className="flex items-center gap-1.5">
-      <span className="ce-meta text-ce-ink-3">
+      <span className="ce-meta text-ce-ink-2">
         {label}
       </span>
       {options.map((c) => (

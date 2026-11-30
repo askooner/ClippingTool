@@ -44,7 +44,7 @@ export function AuthForm({ action, submitLabel }: Props) {
           type="email"
           required
           autoComplete="email"
-          className="w-full rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-2.5 text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
+          className="w-full rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-2.5 text-white placeholder:text-ce-ink-2 focus:border-ce-ink focus:outline-none"
           placeholder="you@example.com"
         />
       </div>
@@ -61,7 +61,7 @@ export function AuthForm({ action, submitLabel }: Props) {
           type="password"
           required
           minLength={8}
-          className="w-full rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-2.5 text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
+          className="w-full rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-2.5 text-white placeholder:text-ce-ink-2 focus:border-ce-ink focus:outline-none"
           placeholder="at least 8 characters"
         />
       </div>

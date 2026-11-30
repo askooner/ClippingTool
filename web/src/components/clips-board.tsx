@@ -377,7 +377,10 @@ export function ClipsBoard({
   const barVisible = selectedCount > 0 || inFlight > 0 || !!error;
 
   return (
-    <div className={`flex flex-col gap-12 ${barVisible ? "pb-28" : ""}`}>
+    // Bar clearance lives inside the pick list (so the sticky player's
+    // grid row reaches the page bottom). Only boards without a pick list
+    // need it here.
+    <div className={`flex flex-col gap-12 ${barVisible && candidates.length === 0 ? "pb-[var(--ce-bottom-bar-space)]" : ""}`}>
       {inRender.length ? (
         <RenderingSection clips={inRender} firstRender={ready.length === 0} />
       ) : null}
@@ -659,7 +662,7 @@ function ReviewList({
       {captionError ? <p className="ce-error ce-error text-[13px] text-ce-ink">{captionError}</p> : null}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-3 pb-[var(--ce-bottom-bar-space)]">
           <ul className="flex flex-col gap-1">
             {listed.map((c) => (
               <ClipRow
@@ -803,7 +806,7 @@ function ReviewPane({
           {caption ? (
             <p className="whitespace-pre-line text-[14px] leading-relaxed text-ce-ink">{caption}</p>
           ) : (
-            <p className="text-[13px] text-ce-ink-3">
+            <p className="text-[13px] text-ce-ink-2">
               {writing
                 ? "Writing the caption… about 30 seconds."
                 : "The post caption is written when you add this clip, so you only pay for clips you keep."}
@@ -887,7 +890,7 @@ const ClipRow = forwardRef<
             {formatClock(duration)}
           </span>
         </span>
-        <span className={`mt-1 line-clamp-2 text-[13px] leading-snug text-ce-ink-3`}>
+        <span className={`mt-1 line-clamp-2 text-[13px] leading-snug text-ce-ink-2`}>
           {noCaption
             ? clip.pull_quote
               ? `“${clip.pull_quote}”`
@@ -916,7 +919,7 @@ const ClipRow = forwardRef<
               </span>
             ) : null}
             {showSpeaker && clip.speaker_label ? (
-              <span className="font-normal text-ce-ink-3">{clip.speaker_label}</span>
+              <span className="font-normal text-ce-ink-2">{clip.speaker_label}</span>
             ) : null}
           </span>
         ) : null}
@@ -1047,7 +1050,7 @@ function RenderBar({
               <div className="text-[15px] font-semibold">
                 Style for this render
               </div>
-              <div className="text-xs text-ce-ink-3">
+              <div className="text-xs text-ce-ink-2">
                 Applies to every selected clip, except clips you styled one by
                 one. Change your default in Settings.
               </div>

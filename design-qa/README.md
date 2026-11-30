@@ -83,3 +83,11 @@ Deviation (Issue 1, step 4): the player-shrink cap applies at every height (`(10
 
 Not done: a `.mov` screen recording (the browser tool exports GIF, so `project-scroll.gif`); 1280×720 not measured separately (the same CSS caps apply).
 Paid actions not clicked. To test the popover, one already-captioned clip was ticked and then unticked; no caption was written.
+
+## Review round 2 (CDO)
+- **Blocking bug fixed:** the bar clearance moved inside the sticky pane's grid row (`padding-bottom: var(--ce-bottom-bar-space)` on the pick-list column). Removed the duplicate `pb-28` on the board and the 104px page padding outside the grid on this route; boards without a pick list keep the clearance on the board.
+  Re-measured on `/project/6dcd1eca…` (Steve Eisman) at **1633 × 761** visible: player top **41** at scrollY 417 / 833 / 1250 / **1666 (page bottom)**. Last list item ("Show 3 clips under 15s") bottom 633 < bar top 684. `after/project-scroll.gif` re-recorded to the true bottom; `after/project-bottom.jpg`.
+- **Contrast:** no ink-3 text on surface-2. Changed to ink-2: input/textarea placeholders (global + auth form), pick-row hook and speaker text (active row is surface-2), pane caption placeholder, style popover description, StylePanel labels, sidebar counts (active item is surface-2).
+- **1280×720 pass: not done.** Chrome ignored the resize (stayed 1814 px wide, window likely maximized/full-screen). Needs the window un-maximized, or DevTools device mode at 1280×720.
+- Follow-ups ticketed in `tickets.md` (hydration date, `lib/time.ts`, shortcuts #13, transcript space, contact sheet).
+- **Before merge:** owner end-to-end run with a real render (paid actions were never clicked in QA).

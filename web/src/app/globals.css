@@ -189,9 +189,10 @@ h1,
     border-color: var(--ce-rule-strong);
     color: var(--ce-ink);
   }
+  /* Never ink-3 on surface-2 (contrast): placeholders use ink-2. */
   input::placeholder,
   textarea::placeholder {
-    color: var(--ce-ink-3);
+    color: var(--ce-ink-2);
   }
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
   textarea:focus,
