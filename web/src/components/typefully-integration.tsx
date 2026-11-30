@@ -70,12 +70,12 @@ export function TypefullyIntegration({
           <div className="flex items-center gap-2">
             <span className="text-sm font-semibold text-white">Typefully</span>
             {connected ? (
-              <span className="rounded-full bg-ce-surface-2 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ce-ink">
-                Connected
+              <span className="ce-meta rounded-[2px] border border-ce-rule px-2 py-0.5 text-ce-ink">
+                <span aria-hidden className="mr-1.5">●</span>Connected
               </span>
             ) : (
-              <span className="rounded-full bg-ce-surface-3 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ce-ink-2">
-                Not connected
+              <span className="ce-meta rounded-[2px] border border-ce-rule px-2 py-0.5 text-ce-ink-2">
+                <span aria-hidden className="mr-1.5">○</span>Not connected
               </span>
             )}
           </div>
@@ -143,12 +143,13 @@ export function TypefullyIntegration({
               onClick={onDisconnect}
               className="rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-1.5 text-sm text-ce-ink hover:border-ce-ink disabled:opacity-50"
             >
+              <span aria-hidden>✕</span>
               {busy ? "Disconnecting…" : "Disconnect"}
             </button>
           </div>
         )}
         {error ? (
-          <div className="max-w-sm rounded border border-ce-rule-strong bg-ce-surface-2 px-2 py-1 text-[11px] text-ce-ink">
+          <div className="ce-error max-w-sm rounded border border-ce-rule-strong bg-ce-surface-2 px-2 py-1 text-[11px] text-ce-ink">
             {error}
           </div>
         ) : null}

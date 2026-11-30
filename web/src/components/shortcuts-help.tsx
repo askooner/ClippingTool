@@ -79,7 +79,7 @@ export function ShortcutsHelp() {
           <div
             role="dialog"
             aria-modal="true"
-            className="relative w-full max-w-md overflow-hidden rounded-xl border border-ce-rule bg-ce-surface "
+            className="ce-pop relative w-full max-w-md overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface "
           >
             <div className="flex items-center justify-between border-b border-ce-rule px-5 py-3">
               <h2 className="text-sm font-semibold text-white">

@@ -14,7 +14,7 @@ export function AccountDangerZone({ email }: { email: string }) {
 
   return (
     <>
-      <section className="mt-8 rounded-xl border border-ce-rule-strong bg-ce-surface-2">
+      <section className="mt-8 rounded-[10px] border border-ce-rule-strong bg-ce-surface-2">
         <div className="border-b border-ce-rule-strong px-5 py-3 text-xs font-medium uppercase tracking-wide text-ce-ink">
           Danger zone
         </div>
@@ -98,7 +98,7 @@ function DeleteAccountDialog({
       <div
         role="dialog"
         aria-modal="true"
-        className="relative w-full max-w-md overflow-hidden rounded-xl border border-ce-rule bg-ce-surface "
+        className="ce-pop relative w-full max-w-md overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface "
       >
         <div className="p-5">
           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-ce-surface-2">
@@ -137,7 +137,7 @@ function DeleteAccountDialog({
             placeholder={email}
           />
           {error ? (
-            <div className="mt-3 rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
+            <div className="ce-error mt-3 rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
               {error}
             </div>
           ) : null}
@@ -157,7 +157,8 @@ function DeleteAccountDialog({
             disabled={busy || !canDelete}
             className="inline-flex items-center gap-1.5 rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm font-medium text-ce-ink hover:bg-ce-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy ? "Deleting…" : "Delete account"}
+            <span aria-hidden>✕</span>
+              {busy ? "Deleting…" : "Delete account"}
           </button>
         </div>
       </div>

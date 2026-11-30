@@ -63,7 +63,7 @@ export default async function PublicClipPage({
           ) : null}
         </div>
 
-        <div className="mt-10 rounded-xl border border-ce-rule bg-ce-surface p-5 text-sm text-ce-ink-2">
+        <div className="mt-10 rounded-[10px] border border-ce-rule bg-ce-surface p-5 text-sm text-ce-ink-2">
           <span className="font-semibold text-white">Made with Clip Engine.</span>{" "}
           Turn an hour of long-form video into a week of postable clips.{" "}
           <Link href="/" className="text-ce-ink hover:text-ce-ink">

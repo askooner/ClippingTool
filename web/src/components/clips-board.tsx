@@ -502,17 +502,18 @@ function RenderingSection({ clips, firstRender }: { clips: BoardClip[]; firstRen
         {clips.map((c) => {
           const secs = since[c.id] ? Math.max(0, Math.floor((now - since[c.id]) / 1000)) : 0;
           return (
-            <li key={c.id} className="rounded-xl border border-ce-rule bg-ce-surface p-4">
+            <li key={c.id} className="rounded-[10px] border border-ce-rule bg-ce-surface p-4">
               <div className="flex items-baseline justify-between gap-3">
                 <span className="truncate text-[15px] font-medium">{c.title}</span>
-                <span className="flex-shrink-0 text-[13px] tabular-nums text-ce-ink-3">
+                <span className="flex-shrink-0 font-mono text-[12px] tabular-nums text-ce-ink-3">
                   {formatClock(c.end_seconds - c.start_seconds)}
                 </span>
               </div>
               <div className="mt-3 h-0.5 overflow-hidden bg-ce-rule">
                 <div className="h-full w-1/3 animate-[slide_1.6s_ease-in-out_infinite] bg-ce-ink motion-reduce:animate-none" />
               </div>
-              <div className="mt-2 text-xs tabular-nums text-ce-ink-3">
+              <div className="mt-2 font-mono text-[11px] tabular-nums text-ce-ink-3">
+                <span aria-hidden className="ce-spin mr-1.5 inline-block">◐</span>
                 {c.render_status === "pending" ? "Starting…" : `Rendering · ${formatClock(secs)}`}
               </div>
             </li>
@@ -627,7 +628,7 @@ function ReviewList({
         </div>
         <div className="flex items-center gap-2">
           {scored && top.length ? (
-            <div role="tablist" aria-label="Which clips" className="inline-flex rounded-lg border border-ce-rule p-0.5">
+            <div role="tablist" aria-label="Which clips" className="inline-flex rounded-md border border-ce-rule p-0.5">
               {(
                 [
                   ["top", `Top picks · ${top.length}`],
@@ -655,7 +656,7 @@ function ReviewList({
         </div>
       </div>
 
-      {captionError ? <p className="text-[13px] text-ce-ink">{captionError}</p> : null}
+      {captionError ? <p className="ce-error ce-error text-[13px] text-ce-ink">{captionError}</p> : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <div className="flex min-w-0 flex-col gap-3">
@@ -770,13 +771,13 @@ function ReviewPane({
             disabled={disabled}
           />
         ) : (
-          <div className="aspect-video animate-pulse rounded-xl bg-ce-surface-2" />
+          <div className="aspect-video ce-pulse rounded-[10px] bg-ce-surface-2" />
         )}
 
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-[17px] font-semibold leading-snug">{clip.title}</h3>
-            <p className="mt-0.5 text-[13px] tabular-nums text-ce-ink-3">
+            <p className="mt-0.5 font-mono text-[12px] tabular-nums text-ce-ink-3">
               {formatClock(duration)} long · starts at {formatTime(clip.start_seconds)}
               {duration > LONG_FOR_X_S ? <span className="text-ce-ink"> · long for X</span> : null}
             </p>
@@ -793,7 +794,7 @@ function ReviewPane({
           )}
         </div>
 
-        <div className="max-h-[260px] overflow-y-auto rounded-xl bg-ce-surface-2/60 p-4">
+        <div className="max-h-[260px] overflow-y-auto rounded-[10px] bg-ce-surface-2/60 p-4">
           {caption ? (
             <p className="whitespace-pre-line text-[14px] leading-relaxed text-ce-ink">{caption}</p>
           ) : (
@@ -840,7 +841,7 @@ const ClipRow = forwardRef<
   return (
     <li
       ref={ref}
-      className={`group relative flex gap-3 rounded-xl px-3 py-3 transition ${
+      className={`group relative flex gap-3 rounded-[10px] px-3 py-3 transition ${
         active ? "bg-ce-surface-2 ring-1 ring-inset ring-ce-rule-strong" : "hover:bg-ce-surface-2/50"
       } ${dim ? "opacity-60" : ""}`}
     >
@@ -870,13 +871,13 @@ const ClipRow = forwardRef<
         type="button"
         onClick={onPick}
         aria-current={active ? "true" : undefined}
-        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ce-ink"
+        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-2 focus-visible:after:ring-ce-ink"
       >
         <span className="flex items-baseline justify-between gap-3">
           <span className={`truncate text-[15px] font-medium ${active ? "text-white" : "text-ce-ink"}`}>
             {clip.title}
           </span>
-          <span className={`flex-shrink-0 text-[13px] tabular-nums ${long ? "text-ce-ink" : "text-ce-ink-2"}`}>
+          <span className={`flex-shrink-0 font-mono text-[12px] tabular-nums ${long ? "text-ce-ink" : "text-ce-ink-2"}`}>
             {formatClock(duration)}
           </span>
         </span>
@@ -887,8 +888,11 @@ const ClipRow = forwardRef<
               : (clip.transcript_excerpt ?? "")
             : hookLine(clip)}
         </span>
-        {(clip.score ?? 0) >= 5 || busy || queued || st || (showSpeaker && clip.speaker_label) ? (
+        {clip.selected || (clip.score ?? 0) >= 5 || busy || queued || st || (showSpeaker && clip.speaker_label) ? (
           <span className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-medium">
+            {clip.selected && !busy && !queued ? (
+              <span className="ce-meta text-ce-ink">● Kept</span>
+            ) : null}
             {(clip.score ?? 0) >= 5 ? (
               <span className="rounded-full bg-ce-surface-2 px-2 py-0.5 text-ce-ink">Top pick</span>
             ) : null}
@@ -989,7 +993,7 @@ function RenderBar({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-ce-rule bg-ce-surface/95 p-3 pl-4 ">
         <div className="min-w-0 text-sm" aria-live="polite">
           {error ? (
-            <span className="text-ce-ink">{error}</span>
+            <span className="ce-error text-ce-ink">{error}</span>
           ) : selectedCount > 0 ? (
             <span className="text-ce-ink-2">
               <span className="font-semibold text-white">
@@ -1229,7 +1233,7 @@ function ClipEditor({
           )}
 
           {clip.boundary_flag && !rendered ? (
-            <p className="rounded-xl border border-ce-rule-strong bg-ce-surface-2 px-3 py-2.5 text-[13px] text-ce-ink">
+            <p className="rounded-[10px] border border-ce-rule-strong bg-ce-surface-2 px-3 py-2.5 text-[13px] text-ce-ink">
               <span className="font-semibold">Check the ending.</span> This clip
               hit the {MAX_CLIP_SECONDS / 60}-minute cap, so the end may cut off
               mid-thought. Trim it, or render it as is.
@@ -1265,13 +1269,13 @@ function ClipEditor({
                 onClick={() => setTab(t.key)}
                 className={`-mb-px flex items-center gap-1.5 border-b-2 pb-2.5 text-sm font-medium transition ${
                   tab === t.key
-                    ? "border-ce-ink text-white"
-                    : "border-transparent text-ce-ink-3 hover:text-ce-ink"
+                    ? "border-ce-ink text-ce-ink"
+                    : "border-transparent text-ce-ink-2 hover:text-ce-ink"
                 }`}
               >
                 {t.label}
                 {t.badge ? (
-                  <span className="rounded-full bg-ce-surface-2 px-1.5 text-[10px] font-semibold leading-4 text-ce-ink">
+                  <span className="font-mono text-[12px] tabular-nums text-ce-ink-3">
                     {t.badge}
                   </span>
                 ) : null}
@@ -1362,7 +1366,7 @@ function ClipActions({
 
   if (busy) {
     return (
-      <div className="flex items-center gap-2 rounded-xl bg-ce-surface-2 px-3 py-2.5 text-[13px] text-ce-ink ring-1 ring-inset ring-ce-rule-strong">
+      <div className="flex items-center gap-2 rounded-[10px] bg-ce-surface-2 px-3 py-2.5 text-[13px] text-ce-ink ring-1 ring-inset ring-ce-rule-strong">
         <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-ce-rule-strong border-t-ce-rule-strong motion-reduce:animate-none" />
         Rendering. About 2 minutes. You can open other clips meanwhile.
       </div>
@@ -1434,7 +1438,7 @@ function ClipActions({
           {rerendering ? "Starting…" : "Render again"}
         </button>
       )}
-      {err ? <p className="text-xs text-ce-ink">{err}</p> : null}
+      {err ? <p className="ce-error text-xs text-ce-ink">{err}</p> : null}
     </div>
   );
 }
@@ -1468,7 +1472,7 @@ function TranscriptTab({
           ? "What's said in this clip, from the transcript. The key line is highlighted."
           : "The key line isn't in this clip's transcript. Check the caption's quotes before posting."}
       </p>
-      <p className="whitespace-pre-wrap rounded-xl border border-ce-rule bg-ce-surface p-4 text-[15px] leading-relaxed text-ce-ink-2">
+      <p className="whitespace-pre-wrap rounded-[10px] border border-ce-rule bg-ce-surface p-4 text-[15px] leading-relaxed text-ce-ink-2">
         {highlight(rawTranscript, pq)}
       </p>
     </div>
@@ -1500,7 +1504,7 @@ function formatClock(seconds: number): string {
 function VideoPane({ videoUrl }: { videoUrl: string | undefined }) {
   if (!videoUrl) {
     return (
-      <div className="flex aspect-video items-center justify-center rounded-lg border border-ce-rule bg-black text-xs text-ce-ink-3">
+      <div className="flex aspect-video items-center justify-center rounded-md border border-ce-rule bg-black text-xs text-ce-ink-3">
         Preview unavailable — reload the page.
       </div>
     );
@@ -1691,7 +1695,7 @@ function CaptionEditor({
         </div>
       ) : null}
       {regenError ? (
-        <div className="border-t border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-[11px] text-ce-ink">
+        <div className="ce-error border-t border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-[11px] text-ce-ink">
           {regenError}
         </div>
       ) : null}
@@ -1879,7 +1883,7 @@ function RenderedLeftPane({
           disabled={disabled}
         />
       ) : (
-        <div className="rounded-lg border border-ce-rule bg-ce-surface p-6 text-center text-sm text-ce-ink-3">
+        <div className="rounded-md border border-ce-rule bg-ce-surface p-6 text-center text-sm text-ce-ink-3">
           Loading source preview…
         </div>
       )}

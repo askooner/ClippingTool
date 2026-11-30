@@ -74,7 +74,7 @@ export default async function LibraryPage() {
       }
     >
       {rows.length === 0 ? (
-        <div className="rounded-[10px] border border-dashed border-ce-rule p-12 text-center">
+        <div className="rounded-[10px] border border-ce-rule p-12 text-center">
           <p className="text-[15px] text-ce-ink-2">No episodes yet.</p>
           <p className="mt-1 text-sm text-ce-ink-3">
             Paste a YouTube link on Home and your first episode lands here.

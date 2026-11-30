@@ -167,7 +167,7 @@ export function ClipPreview({
   // will use on the target aspect.
   return (
     <div className="flex flex-col gap-3">
-      <div className="relative overflow-hidden rounded-lg bg-black">
+      <div className="relative overflow-hidden rounded-md bg-black">
         <div className="relative w-full">
           <div
             className="relative w-full"

@@ -52,7 +52,7 @@ export function ProjectOptions({
         </svg>
       </button>
       {open ? (
-        <div className="absolute right-0 top-10 z-30 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col gap-4 rounded-xl border border-ce-rule bg-ce-surface p-4 ">
+        <div className="absolute right-0 top-10 z-30 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col gap-4 rounded-[10px] border border-ce-rule bg-ce-surface p-4 ">
           <div className="flex flex-col gap-2">
             <div className="text-[13px] font-medium text-ce-ink-2">Clip length for the next analyze</div>
             <ProjectClipLengthPicker projectId={projectId} initial={clipLength} disabled={disabled} />

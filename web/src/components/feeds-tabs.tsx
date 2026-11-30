@@ -23,12 +23,12 @@ export function FeedsTabs({
           aria-current={active === t.key ? "page" : undefined}
           className={`-mb-px border-b-2 pb-2.5 text-sm font-medium transition ${
             active === t.key
-              ? "border-ce-ink text-white"
-              : "border-transparent text-ce-ink-3 hover:text-ce-ink"
+              ? "border-ce-ink text-ce-ink"
+              : "border-transparent text-ce-ink-2 hover:text-ce-ink"
           }`}
         >
           {t.label}
-          <span className="ml-1.5 text-ce-ink-3">{t.count}</span>
+          <span className="ml-1.5 font-mono text-[12px] tabular-nums text-ce-ink-3">{t.count}</span>
         </Link>
       ))}
     </nav>

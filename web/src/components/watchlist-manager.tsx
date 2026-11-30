@@ -71,7 +71,7 @@ export function WatchlistManager({
 
   return (
     <div className="flex flex-col gap-6">
-      <section className="rounded-lg border border-ce-rule bg-ce-surface p-4">
+      <section className="rounded-md border border-ce-rule bg-ce-surface p-4">
         <h2 className="text-sm font-semibold text-white">Add a feed</h2>
         <p className="mt-1 text-xs text-ce-ink-3">
           YouTube channel URL (we accept{" "}
@@ -116,14 +116,14 @@ export function WatchlistManager({
       </section>
 
       {feeds.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-ce-rule bg-ce-surface p-8 text-center">
+        <div className="rounded-md border border-ce-rule bg-ce-surface p-8 text-center">
           <p className="text-sm text-ce-ink-2">No feeds yet.</p>
           <p className="mt-1 text-xs text-ce-ink-3">
             Paste a YouTube channel URL above to start watching.
           </p>
         </div>
       ) : (
-        <ul className="divide-y divide-ce-rule overflow-hidden rounded-lg border border-ce-rule bg-ce-surface">
+        <ul className="divide-y divide-ce-rule overflow-hidden rounded-md border border-ce-rule bg-ce-surface">
           {feeds.map((f) => (
             <li
               key={f.id}

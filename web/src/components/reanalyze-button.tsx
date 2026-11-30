@@ -21,7 +21,7 @@ export function ReanalyzeButton({ projectId }: { projectId: string }) {
 
   if (confirming) {
     return (
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
         <span>Replace the clips you haven&rsquo;t rendered?</span>
         <button
           type="button"
@@ -60,12 +60,12 @@ export function ReanalyzeButton({ projectId }: { projectId: string }) {
   return (
     <div className="flex items-center gap-2">
       {error ? (
-        <span className="text-xs text-ce-ink">{error}</span>
+        <span className="ce-error text-xs text-ce-ink">{error}</span>
       ) : null}
       <button
         type="button"
         onClick={() => setConfirming(true)}
-        className="inline-flex h-8 items-center rounded-lg border border-ce-rule-strong px-3 text-[13px] font-medium text-ce-ink hover:border-ce-rule-strong hover:text-white"
+        className="inline-flex h-8 items-center rounded-md border border-ce-rule-strong px-3 text-[13px] font-medium text-ce-ink hover:border-ce-rule-strong hover:text-white"
         title="Delete current candidates and run a fresh analyze with the latest prompt + metadata."
       >
         Find clips again

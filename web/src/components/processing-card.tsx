@@ -94,7 +94,7 @@ export function ProcessingCard({
   return (
     <div className="rounded-[10px] border border-ce-rule bg-ce-surface p-5 sm:p-6">
       <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-        <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-xl bg-ce-surface-2 sm:w-64">
+        <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-[10px] bg-ce-surface-2 sm:w-64">
           {thumbnailUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={thumbnailUrl} alt="" className="h-full w-full object-cover" />

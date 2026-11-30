@@ -150,7 +150,7 @@ export function VideoPlayer({ src }: { src: string }) {
       onMouseLeave={() => {
         if (playing) setShowControls(false);
       }}
-      className="group relative overflow-hidden rounded-lg border border-ce-rule bg-black focus:outline-none"
+      className="group relative overflow-hidden rounded-md border border-ce-rule bg-black focus:outline-none"
     >
       <video
         ref={videoRef}

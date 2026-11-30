@@ -96,7 +96,7 @@ export function ClipTile({
         onFocus={() => preview(true)}
         onBlur={() => preview(false)}
         style={{ aspectRatio: ratioOf(clip.aspect) }}
-        className={`relative block w-full overflow-hidden rounded-xl bg-ce-surface-2 outline-none transition ${fresh ? "ring-2 ring-ce-rule-strong" : "ring-1 ring-white/5"} group-hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-ce-ink`}
+        className={`relative block w-full overflow-hidden rounded-[10px] bg-ce-surface-2 outline-none transition ${fresh ? "ring-2 ring-ce-rule-strong" : "ring-1 ring-white/5"} group-hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-ce-ink`}
         aria-label={`Open ${clip.title}`}
       >
         {clip.videoUrl ? (
@@ -195,7 +195,7 @@ function IconButton({
       disabled={disabled}
       title={label}
       aria-label={label}
-      className={`flex h-8 w-8 items-center justify-center rounded-lg outline-none transition hover:bg-ce-surface-3 focus-visible:ring-2 focus-visible:ring-ce-ink disabled:opacity-50 ${
+      className={`flex h-8 w-8 items-center justify-center rounded-md outline-none transition hover:bg-ce-surface-3 focus-visible:ring-2 focus-visible:ring-ce-ink disabled:opacity-50 ${
         active ? "text-ce-ink" : "text-ce-ink-2 hover:text-white"
       }`}
     >

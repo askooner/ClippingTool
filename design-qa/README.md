@@ -27,9 +27,22 @@ Not captured: no browser control in this session. `before/` and `after/` are emp
 - Editor "Re-render with changes" → secondary (Download stays primary).
 - "Yes, stop" (render), Delete confirm (Library), Delete account confirm, Typefully key Save → secondary-style.
 
+## Finish pass (second round)
+- Radius: controls 6px (`rounded-md`), cards/panels 10px; nothing above 12px.
+- Tabs: Clips filters, Feeds, editor tabs → text tabs, ink underline, mono counts. Library filter + Top picks stay segmented (surface-3 pill).
+- Status: "● Kept" on ticked clips; ◐ spinner on rendering cards; ●/○ Typefully connection.
+- Errors: `.ce-error` ("!" in a 16px ring, ink text, 1px ink left rule) on 14 error messages.
+- Inputs: surface-2 fill, rule-strong border, ink border on focus, no glow (base layer, so component classes still win).
+- Destructive: leading ✕ + word on Delete project / Delete account / Disconnect (confirm dialogs unchanged).
+- Dialogs: rule-strong border, 180ms entrance (reduced-motion safe).
+- `Frame` adopted on Home episode cards (16:9). Clips wall: 2/3/4/5 columns at 390/900/1200/1440, true aspect kept.
+- Home composer as a surface "slate". Empty states: plain rule, secondary CTA. Skeletons: opacity pulse.
+
 ## DESIGN-TODO
 - Contact sheet of 9:16 Frames + 9:16 Monitor for found clips: unrendered clips have no frames (only the 16:9 YouTube source). Needs worker thumbnails: data change. Kept the list + player, restyled.
-- `Frame` is built but only partly adopted (Clips/Ready tiles keep their own markup, already true-aspect with mono chips).
+- Tooltips use native `title` attributes (browser-drawn, can't be styled without new tooltip behaviour).
+- Feeds "source avatars": sources have no avatar images today; Inbox thumbnails are footage, so they stay in colour.
+- `Frame` not yet on Library/Clips tiles (they have their own true-aspect markup with mono chips).
 
 ## Duration formatters (not unified, rounding unchanged)
 `formatClock` (clips-board, processing-card), `formatTime` (clips-board, clip-preview, video-player), `formatTimeExact` / `formatDurationLong` (clip-preview, trim-widget), `formatDuration` (clips-board, processing-card, clip/[id]), `clock` (clip-tile, incoming-board). Likely source of appendix bug #8.

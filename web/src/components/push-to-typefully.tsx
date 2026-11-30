@@ -115,7 +115,7 @@ function PushDialog({
       <div
         role="dialog"
         aria-modal="true"
-        className="relative w-full max-w-lg overflow-hidden rounded-xl border border-ce-rule bg-ce-surface "
+        className="ce-pop relative w-full max-w-lg overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface "
       >
         <div className="border-b border-ce-rule px-5 py-3">
           <h2 className="text-sm font-semibold text-white">
@@ -252,7 +252,7 @@ function PushDialog({
               </div>
 
               {error ? (
-                <div className="rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
+                <div className="ce-error rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
                   {error}
                 </div>
               ) : null}

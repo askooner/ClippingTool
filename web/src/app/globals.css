@@ -146,3 +146,55 @@ h1,
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/* Errors: "!" in a 16px ring, ink text, 1px ink rule on the left. No red. */
+.ce-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-left: 1px solid var(--ce-ink);
+  padding-left: 10px;
+  color: var(--ce-ink);
+}
+.ce-error::before {
+  content: "!";
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* Form fields: surface-2 fill, strong rule, ink border on focus, no glow.
+   In the base layer so any component's own classes still win. */
+@layer base {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  textarea,
+  select {
+    background-color: var(--ce-surface-2);
+    border-color: var(--ce-rule-strong);
+    color: var(--ce-ink);
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--ce-ink-3);
+  }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+  textarea:focus,
+  select:focus {
+    border-color: var(--ce-ink);
+    box-shadow: none;
+  }
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="range"] {
+    accent-color: var(--ce-ink);
+  }
+}

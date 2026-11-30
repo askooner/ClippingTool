@@ -103,7 +103,7 @@ export function IncomingBoard({
 
   if (episodes.length === 0) {
     return (
-      <div className="rounded-[10px] border border-dashed border-ce-rule p-12 text-center">
+      <div className="rounded-[10px] border border-ce-rule p-12 text-center">
         <p className="text-[15px] text-ce-ink-2">You&rsquo;re all caught up.</p>
         <p className="mt-1 text-sm text-ce-ink-3">
           {hasSources
@@ -122,7 +122,7 @@ export function IncomingBoard({
   return (
     <div className={selected.size ? "pb-28" : ""}>
       {error ? (
-        <p role="alert" className="mb-4 rounded-lg border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-sm text-ce-ink">
+        <p role="alert" className="ce-error mb-4 rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-sm text-ce-ink">
           {error}
         </p>
       ) : null}
@@ -244,7 +244,6 @@ function EpisodeCard({
             className="absolute inset-0 h-full w-full object-cover transition group-hover:scale-[1.02]"
           />
         ) : null}
-        <div className="absolute inset-0 " />
         {episode.duration_secs ? (
           <span className="absolute bottom-3 right-3 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] text-white">
             {clock(episode.duration_secs)}
@@ -267,7 +266,7 @@ function EpisodeCard({
           aria-checked={selected}
           aria-label={selected ? "Deselect episode" : "Select episode"}
           onClick={onSelect}
-          className={`absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-lg border-2 transition ${
+          className={`absolute left-3 top-3 flex h-7 w-7 items-center justify-center rounded-md border-2 transition ${
             selected
               ? "border-ce-ink bg-ce-ink text-ce-bg"
               : "border-white/70 bg-black/40 text-transparent opacity-0 hover:border-white focus-visible:opacity-100 group-hover:opacity-100"

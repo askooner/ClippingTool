@@ -156,7 +156,7 @@ export function AppShell({
                 key={it.href}
                 href={it.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex flex-shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm ${
+                className={`flex flex-shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-sm ${
                   active ? "bg-ce-surface-2 text-ce-ink" : "text-ce-ink-2"
                 }`}
               >

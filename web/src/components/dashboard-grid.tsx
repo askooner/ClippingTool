@@ -112,7 +112,7 @@ export function DashboardGrid({ projects }: { projects: DashProject[] }) {
       </div>
 
       {filtered.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-ce-rule p-10 text-center text-sm text-ce-ink-3">
+        <div className="rounded-md border border-ce-rule p-10 text-center text-sm text-ce-ink-3">
           {query || filter !== "all"
             ? "Nothing matches this filter."
             : "No projects yet."}
@@ -141,7 +141,7 @@ function ProjectCard({ project }: { project: DashProject }) {
 
   if (renaming) {
     return (
-      <div className="group relative flex flex-col overflow-hidden rounded-xl border border-ce-rule-strong bg-ce-surface">
+      <div className="group relative flex flex-col overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface">
         <Poster
           thumbnailUrl={project.thumbnail_url}
           kind={project.source_kind}
@@ -163,7 +163,7 @@ function ProjectCard({ project }: { project: DashProject }) {
   return (
     <Link
       href={`/project/${project.id}`}
-      className="group relative flex flex-col overflow-hidden rounded-xl border border-ce-rule bg-ce-surface transition hover:border-ce-rule-strong"
+      className="group relative flex flex-col overflow-hidden rounded-[10px] border border-ce-rule bg-ce-surface transition hover:border-ce-rule-strong"
     >
       <Poster
         thumbnailUrl={project.thumbnail_url}
@@ -226,7 +226,6 @@ function Poster({
           className="absolute inset-0 h-full w-full object-cover transition group-hover:scale-[1.02]"
           loading="lazy"
         />
-        <div className="absolute inset-0 " />
         <span className="absolute bottom-3 left-3 rounded border border-white/20 bg-black/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/80 ">
           {kind === "youtube_url" ? "YouTube" : "Upload"}
         </span>
@@ -243,7 +242,6 @@ function Poster({
       <span className="text-lg font-semibold uppercase tracking-[0.2em] text-white/70">
         {kind === "youtube_url" ? "URL" : "FILE"}
       </span>
-      <div className="absolute inset-0 " />
       <span className="absolute bottom-3 left-3 rounded border border-white/20 bg-black/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/80 ">
         {kind === "youtube_url" ? "YouTube" : "Upload"}
       </span>
@@ -460,7 +458,7 @@ function ConfirmDeleteDialog({
       <div
         role="dialog"
         aria-modal="true"
-        className="relative w-full max-w-md overflow-hidden rounded-xl border border-ce-rule bg-ce-surface "
+        className="ce-pop relative w-full max-w-md overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface "
       >
         <div className="p-5">
           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-ce-surface-2">
@@ -488,7 +486,7 @@ function ConfirmDeleteDialog({
             can&rsquo;t be undone.
           </p>
           {error ? (
-            <div className="mt-4 rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
+            <div className="ce-error mt-4 rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
               {error}
             </div>
           ) : null}
@@ -508,7 +506,8 @@ function ConfirmDeleteDialog({
             disabled={busy}
             className="inline-flex items-center gap-1.5 rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm font-medium text-ce-ink hover:bg-ce-surface-2 disabled:opacity-50"
           >
-            {busy ? "Deleting…" : "Delete project"}
+            <span aria-hidden>✕</span>
+              {busy ? "Deleting…" : "Delete project"}
           </button>
         </div>
       </div>
@@ -562,7 +561,7 @@ function RenameForm({
         className="w-full rounded border border-ce-rule bg-black px-2 py-1.5 text-sm text-white focus:border-ce-ink focus:outline-none"
       />
       {error ? (
-        <div className="text-[10px] text-ce-ink">{error}</div>
+        <div className="ce-error text-[10px] text-ce-ink">{error}</div>
       ) : null}
       <div className="flex justify-end gap-2 text-xs">
         <button

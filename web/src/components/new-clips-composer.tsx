@@ -223,10 +223,10 @@ export function NewClipsComposer({
           e.preventDefault();
           start();
         }}
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-3 rounded-[10px] border border-ce-rule bg-ce-surface p-4 sm:p-5"
       >
         <div className="flex flex-col gap-3 sm:flex-row">
-          <label className="group relative flex h-13 min-w-0 flex-1 items-center gap-3 rounded-xl border border-ce-rule-strong bg-ce-surface px-4 transition focus-within:border-ce-ink focus-within:ring-4 focus-within:ring-ce-ink">
+          <label className="group relative flex h-13 min-w-0 flex-1 items-center gap-3 rounded-[10px] border border-ce-rule-strong bg-ce-surface px-4 transition focus-within:border-ce-ink">
             <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5 flex-shrink-0 text-ce-ink-3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
               <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
@@ -275,7 +275,7 @@ export function NewClipsComposer({
               setDragOver(false);
               pickFile(e.dataTransfer.files?.[0] ?? null);
             }}
-            className={`rounded-xl border border-dashed px-4 py-4 text-sm transition ${
+            className={`rounded-[10px] border border-dashed px-4 py-4 text-sm transition ${
               dragOver
                 ? "border-ce-ink bg-ce-surface-2 text-ce-ink"
                 : "border-ce-rule text-ce-ink-3 hover:border-ce-rule-strong hover:text-ce-ink-2"
@@ -295,7 +295,7 @@ export function NewClipsComposer({
         {preview ? (
           <div className="rounded-[10px] border border-ce-rule bg-ce-surface p-4 sm:p-5">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-              <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-xl bg-ce-surface-2 sm:w-60">
+              <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-[10px] bg-ce-surface-2 sm:w-60">
                 {preview.thumbnail ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={preview.thumbnail} alt="" className="h-full w-full object-cover" />
@@ -336,7 +336,7 @@ export function NewClipsComposer({
                         onChange={(e) => setSpeakers(e.target.value)}
                         placeholder="e.g. Palmer Luckey (guest), host"
                         disabled={busy}
-                        className="h-10 rounded-lg border border-ce-rule bg-black px-3 text-sm text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
+                        className="h-10 rounded-md border border-ce-rule bg-black px-3 text-sm text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
                       />
                     </label>
                     <label className="flex flex-col gap-1.5 text-[13px] text-ce-ink-2">
@@ -347,7 +347,7 @@ export function NewClipsComposer({
                         onChange={(e) => setTitle(e.target.value)}
                         placeholder="We'll use the video's title"
                         disabled={busy}
-                        className="h-10 rounded-lg border border-ce-rule bg-black px-3 text-sm text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
+                        className="h-10 rounded-md border border-ce-rule bg-black px-3 text-sm text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
                       />
                     </label>
                   </div>
@@ -366,7 +366,7 @@ export function NewClipsComposer({
         ) : null}
 
         {error ? (
-          <p role="alert" className="rounded-lg border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-sm text-ce-ink">
+          <p role="alert" className="ce-error rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-sm text-ce-ink">
             {error}
           </p>
         ) : null}

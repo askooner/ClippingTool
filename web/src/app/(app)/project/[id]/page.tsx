@@ -143,7 +143,7 @@ async function BoardView({ projectId }: { projectId: string }) {
 
   if (!clips || clips.length === 0) {
     return (
-      <div className="rounded-[10px] border border-dashed border-ce-rule p-12 text-center">
+      <div className="rounded-[10px] border border-ce-rule p-12 text-center">
         <p className="text-[15px] text-ce-ink-2">No clips came out of this episode.</p>
         <p className="mt-1 text-sm text-ce-ink-3">
           Try Options → Find clips again, or pick a longer clip length.
