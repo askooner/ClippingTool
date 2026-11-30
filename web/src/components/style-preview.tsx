@@ -65,11 +65,11 @@ export function StylePreview({ style }: { style: RenderStyle }) {
 
   return (
     <div className="flex flex-col items-center gap-2">
-      <div className="text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+      <div className="ce-meta text-ce-ink-3">
         Preview
       </div>
       <div
-        className="relative overflow-hidden rounded-md ring-1 ring-zinc-800"
+        className="relative overflow-hidden rounded-[3px] ring-1 ring-ce-rule"
         style={{
           aspectRatio: `${ratio}`,
           maxHeight: "260px",

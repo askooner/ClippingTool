@@ -203,9 +203,9 @@ function SideLink({ item, active }: { item: NavItem; active: boolean }) {
 function Wordmark() {
   return (
     <span className="ce-display flex items-center text-[18px] font-semibold text-ce-ink">
-      <span className="relative mr-px inline-block px-0.5">
+      <span className="relative mr-1 inline-block">
         C
-        <PencilMark className="absolute -inset-x-1.5 -inset-y-1 h-[calc(100%+8px)] w-[calc(100%+12px)]" />
+        <PencilMark className="absolute -left-1.5 -top-1.5 h-[calc(100%+12px)] w-[calc(100%+12px)]" />
       </span>
       lip Engine
     </span>

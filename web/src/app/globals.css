@@ -57,6 +57,7 @@
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-display: var(--font-bricolage);
+
 }
 
 body {
@@ -198,3 +199,9 @@ h1,
     accent-color: var(--ce-ink);
   }
 }
+
+/* Clips wall: 2 / 3 / 4 / 5 columns at 390 / 900 / 1200 / 1440. */
+.ce-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 900px) { .ce-wall { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1200px) { .ce-wall { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1440px) { .ce-wall { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
