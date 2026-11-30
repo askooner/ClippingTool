@@ -237,3 +237,35 @@ h1,
 @media (min-width: 640px) {
   .ce-container { padding-inline: 32px; }
 }
+
+/* ── Registers (DESIGN.md "The range") ─────────────────────────────
+   Route roots declare data-register; components read these variables
+   and never branch on the register in JS. Palette never changes. */
+:root,
+[data-register="quiet"] {
+  --ce-density: 8px;
+  --ce-title-size: 28px;
+  --ce-unchosen-opacity: 0.4;
+  --ce-footage-share: auto;
+}
+[data-register="working"] {
+  --ce-density: 12px;
+  --ce-title-size: 24px;
+  --ce-unchosen-opacity: 1;
+  --ce-footage-share: auto;
+}
+[data-register="loud"] {
+  --ce-density: 16px;
+  --ce-title-size: clamp(40px, 5vw, 72px);
+  --ce-unchosen-opacity: 1;
+  --ce-footage-share: 100%;
+}
+.ce-title {
+  font-size: var(--ce-title-size);
+  line-height: 1.1;
+}
+/* Quiet: only what's chosen is at full strength (titles always are). */
+.ce-unchosen {
+  opacity: var(--ce-unchosen-opacity, 1);
+  transition: opacity 120ms ease-out;
+}

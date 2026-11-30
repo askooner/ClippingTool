@@ -34,12 +34,12 @@ export default async function HomePage() {
   const firstRun = projects.length === 0;
 
   return (
-    <div className="ce-container pb-24 pt-10 sm:pt-14">
+    <div data-register="quiet" className="ce-container pb-24 pt-10 sm:pt-14">
       {/* Keep progress live while anything is running. */}
       <AutoPoller status={inProgress.length ? "rendering" : "idle"} />
 
       <div className="max-w-[640px]">
-        <h1 className="text-balance text-[40px] leading-[44px]">
+        <h1 className="ce-title text-balance">
           Turn a long video into clips
         </h1>
         <p className="mb-6 mt-2 text-[15px] text-ce-ink-2">

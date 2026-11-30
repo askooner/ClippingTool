@@ -219,6 +219,7 @@ export function Page({
   actions,
   eyebrow,
   width = "wide",
+  register = "quiet",
   children,
 }: {
   title: React.ReactNode;
@@ -226,16 +227,18 @@ export function Page({
   actions?: React.ReactNode;
   eyebrow?: React.ReactNode;
   width?: "wide" | "narrow";
+  /** DESIGN.md register for this route: density and title scale. */
+  register?: "quiet" | "working" | "loud";
   children: React.ReactNode;
 }) {
   return (
     // One container for every page, so titles start at the same x on
     // every route. "narrow" only limits the content width below the header.
-    <div className="ce-container pb-24 pt-8 sm:pt-10">
+    <div data-register={register} className="ce-container pb-24 pt-8 sm:pt-10">
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-ce-rule pb-6">
         <div className="min-w-0">
           {eyebrow ? <div className="ce-meta mb-2 text-ce-ink-3">{eyebrow}</div> : null}
-          <h1 className="text-balance text-[40px] leading-[44px]">
+          <h1 className="ce-title text-balance">
             {title}
           </h1>
           {subtitle ? <p className="mt-2 text-[14px] text-ce-ink-2">{subtitle}</p> : null}

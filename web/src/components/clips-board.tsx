@@ -342,7 +342,9 @@ export function ClipsBoard({
 
   if (focused) {
     const idx = clips.findIndex((c) => c.id === focused.id);
+    // Shaping a clip: the working register (presentation only).
     return (
+      <div data-register="working">
       <ClipEditor
         key={focused.id}
         clip={focused}
@@ -368,6 +370,7 @@ export function ClipsBoard({
         onRendered={() => router.refresh()}
         disabled={rendering}
       />
+      </div>
     );
   }
 
@@ -663,7 +666,7 @@ function ReviewList({
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <div className="flex min-w-0 flex-col gap-3 pb-[var(--ce-bottom-bar-space)]">
-          <ul className="flex flex-col gap-1">
+          <ul className="flex flex-col gap-[var(--ce-density)]">
             {listed.map((c) => (
               <ClipRow
                 key={c.id}
@@ -886,7 +889,7 @@ const ClipRow = forwardRef<
           <span className={`truncate text-[15px] font-medium ${active ? "text-white" : "text-ce-ink"}`}>
             {clip.title}
           </span>
-          <span className={`flex-shrink-0 font-mono text-[12px] tabular-nums ${long ? "text-ce-ink" : "text-ce-ink-2"}`}>
+          <span className={`flex-shrink-0 font-mono text-[12px] tabular-nums ${long ? "text-ce-ink" : "text-ce-ink-2"} ${clip.selected ? "" : "ce-unchosen"}`}>
             {formatClock(duration)}
           </span>
         </span>
@@ -898,7 +901,7 @@ const ClipRow = forwardRef<
             : hookLine(clip)}
         </span>
         {clip.selected || (clip.score ?? 0) >= 5 || busy || queued || st || (showSpeaker && clip.speaker_label) ? (
-          <span className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-medium">
+          <span className={`mt-2 flex flex-wrap items-center gap-2 text-[11px] font-medium ${clip.selected ? "" : "ce-unchosen"}`}>
             {clip.selected && !busy && !queued ? (
               <span className="ce-meta text-ce-ink">● Kept</span>
             ) : null}

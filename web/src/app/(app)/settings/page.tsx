@@ -26,7 +26,7 @@ export default async function SettingsPage() {
   );
 
   return (
-    <Page title="Settings" width="narrow">
+    <Page title="Settings" width="narrow" register="working">
       <div className="flex flex-col gap-6">
         <Section
           title="Defaults"

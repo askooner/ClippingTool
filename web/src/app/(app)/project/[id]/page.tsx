@@ -57,7 +57,7 @@ export default async function ProjectPage({
     project.source_kind === "youtube_url" ? "YouTube" : "Uploaded file";
 
   return (
-    <div className="mx-auto w-full max-w-[1280px] px-4 pb-6 pt-6 sm:px-8 sm:pt-8">
+    <div data-register="quiet" className="mx-auto w-full max-w-[1280px] px-4 pb-6 pt-6 sm:px-8 sm:pt-8">
       <AutoPoller status={project.status} />
 
       <FilmEdge />
@@ -68,7 +68,7 @@ export default async function ProjectPage({
           </Link>
           <span className="px-1.5 text-[13px] text-ce-ink-4">/</span>
           <div className="mt-1 flex flex-wrap items-center gap-3">
-            <h1 className="min-w-0 text-balance text-[28px] leading-[32px]">
+            <h1 className="ce-title min-w-0 text-balance">
               {project.title || "Untitled episode"}
             </h1>
             <span className={`rounded-[6px] px-2 py-1 ${TONE_CLASSES[st.tone]}`}>
