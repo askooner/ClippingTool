@@ -229,11 +229,9 @@ export function Page({
   children: React.ReactNode;
 }) {
   return (
-    <div
-      className={`mx-auto w-full px-4 pb-24 pt-8 sm:px-8 sm:pt-10 ${
-        width === "narrow" ? "max-w-3xl" : "max-w-[1200px]"
-      }`}
-    >
+    // One container for every page, so titles start at the same x on
+    // every route. "narrow" only limits the content width below the header.
+    <div className="ce-container pb-24 pt-8 sm:pt-10">
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-ce-rule pb-6">
         <div className="min-w-0">
           {eyebrow ? <div className="ce-meta mb-2 text-ce-ink-3">{eyebrow}</div> : null}
@@ -244,7 +242,7 @@ export function Page({
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
-      {children}
+      {width === "narrow" ? <div className="max-w-3xl">{children}</div> : children}
     </div>
   );
 }

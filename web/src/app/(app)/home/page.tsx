@@ -34,11 +34,11 @@ export default async function HomePage() {
   const firstRun = projects.length === 0;
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] px-4 pb-24 pt-10 sm:px-8 sm:pt-14">
+    <div className="ce-container pb-24 pt-10 sm:pt-14">
       {/* Keep progress live while anything is running. */}
       <AutoPoller status={inProgress.length ? "rendering" : "idle"} />
 
-      <div className="mx-auto max-w-3xl">
+      <div className="max-w-[640px]">
         <h1 className="text-balance text-[40px] leading-[44px]">
           Turn a long video into clips
         </h1>
@@ -49,7 +49,7 @@ export default async function HomePage() {
       </div>
 
       {firstRun ? (
-        <ol className="mx-auto mt-12 grid max-w-3xl gap-3 sm:grid-cols-3">
+        <ol className="mt-12 grid max-w-[640px] gap-3 sm:grid-cols-3">
           {[
             ["Paste a link", "Any YouTube interview or podcast, or your own file."],
             ["Pick the best clips", "We transcribe it, find the moments, and write a caption for each."],
