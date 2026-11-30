@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { deleteProject, renameProject } from "@/app/actions/projects";
 import { overallProgress } from "@/lib/progress";
 import { projectStatus, TONE_OVERLAY, TONE_GLYPH } from "@/lib/status";
+import { FadeImg } from "@/components/mono/fade-img";
 
 export type DashProject = {
   id: string;
@@ -218,9 +219,9 @@ function Poster({
 }) {
   if (thumbnailUrl) {
     return (
-      <div className="relative aspect-[16/9] w-full overflow-hidden bg-black">
+      <div className="relative aspect-[16/9] w-full overflow-hidden bg-ce-surface-2">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
+        <FadeImg
           src={thumbnailUrl}
           alt=""
           className="absolute inset-0 h-full w-full object-cover transition group-hover:scale-[1.02]"

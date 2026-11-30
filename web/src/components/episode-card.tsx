@@ -4,6 +4,7 @@ import { Frame } from "@/components/mono/frame";
 
 import { overallProgress } from "@/lib/progress";
 import { projectStatus, TONE_OVERLAY, TONE_GLYPH } from "@/lib/status";
+import { FadeImg } from "@/components/mono/fade-img";
 
 export type EpisodeLite = {
   id: string;
@@ -40,7 +41,7 @@ export function EpisodeCard({ p, hint }: { p: EpisodeLite; hint?: string }) {
       <Frame ratio="16 / 9" className="m-2 mb-0">
         {p.thumbnail_url ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={p.thumbnail_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+          <FadeImg src={p.thumbnail_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
         ) : null}
         <span
           className={`absolute right-3 top-3 rounded-[2px] px-2 py-1 ${TONE_OVERLAY[st.tone]}`}

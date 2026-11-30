@@ -8,6 +8,7 @@ import { ClipLengthPicker } from "@/components/clip-length-picker";
 import type { ClipLengthPref } from "@/lib/clip-limits";
 import { createClient } from "@/lib/supabase/client";
 import { btn } from "@/lib/ui";
+import { FadeImg } from "@/components/mono/fade-img";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB
 const ALLOWED_EXT = ["mp4", "mov", "m4v", "mp3", "wav", "m4a"];
@@ -298,7 +299,7 @@ export function NewClipsComposer({
               <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-[10px] bg-ce-surface-2 sm:w-60">
                 {preview.thumbnail ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={preview.thumbnail} alt="" className="h-full w-full object-cover" />
+                  <FadeImg src={preview.thumbnail} alt="" className="h-full w-full object-cover" />
                 ) : (
                   <div className="flex h-full items-center justify-center text-xs text-ce-ink-3">
                     {looking ? "Loading…" : file ? "Video file" : "No preview"}

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { overallProgress, stepIndex, STEPS } from "@/lib/progress";
+import { FadeImg } from "@/components/mono/fade-img";
 
 /**
  * The pasted video stays the centerpiece while it's processed: one
@@ -97,7 +98,7 @@ export function ProcessingCard({
         <div className="relative aspect-video w-full flex-shrink-0 overflow-hidden rounded-[10px] bg-ce-surface-2 sm:w-64">
           {thumbnailUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={thumbnailUrl} alt="" className="h-full w-full object-cover" />
+            <FadeImg src={thumbnailUrl} alt="" className="h-full w-full object-cover" />
           ) : null}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-2">

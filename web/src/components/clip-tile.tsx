@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { markClipDownloaded } from "@/app/actions/projects";
 import { ratioOf } from "@/lib/aspect";
@@ -44,6 +44,11 @@ export function ClipTile({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [copied, setCopied] = useState(false);
+  // Fade the first frame in; covers videos that loaded before hydration.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if ((videoRef.current?.readyState ?? 0) >= 2) setReady(true);
+  }, []);
   const [dl, setDl] = useState<"idle" | "busy" | "done">(clip.status === "downloaded" ? "done" : "idle");
   const href = `/project/${clip.projectId}?clip=${clip.id}`;
   const st = fresh ? { label: "● Just finished", cls: "bg-ce-ink text-ce-bg" } : STATUS[clip.status];
@@ -104,10 +109,11 @@ export function ClipTile({
             ref={videoRef}
             src={`${clip.videoUrl}#t=0.5`}
             preload="metadata"
+            onLoadedData={() => setReady(true)}
             muted
             playsInline
             loop
-            className="absolute inset-0 h-full w-full object-cover"
+            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-[160ms] ease-out ${ready ? "opacity-100" : "opacity-0"}`}
           />
         ) : (
           <div className="flex h-full items-center justify-center px-4 text-center text-xs text-ce-ink-3">

@@ -9,6 +9,7 @@ import {
   type IncomingWithFeed,
 } from "@/app/actions/incoming";
 import { btn } from "@/lib/ui";
+import { FadeImg } from "@/components/mono/fade-img";
 
 const PER_GROUP = 6;
 const SEEN_KEY = "clipengine.feeds.lastSeen";
@@ -237,7 +238,7 @@ function EpisodeCard({
       >
         {episode.thumbnail_url ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img
+          <FadeImg
             src={episode.thumbnail_url}
             alt=""
             loading="lazy"

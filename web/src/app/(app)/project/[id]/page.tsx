@@ -111,12 +111,35 @@ export default async function ProjectPage({
           />
         </div>
       ) : showBoard ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<BoardSkeleton />}>
           <BoardView projectId={project.id} />
         </Suspense>
       ) : (
         <FailedView message={project.error_message} projectId={project.id} />
       )}
+    </div>
+  );
+}
+
+/** Shown while the clip list loads: rows on the left, player on the right. */
+function BoardSkeleton() {
+  return (
+    <div aria-hidden className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+      <div className="flex flex-col gap-1">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className="flex flex-col gap-2 rounded-[10px] px-3 py-3">
+            <div className="ce-pulse h-3.5 w-3/5 rounded-[3px] bg-ce-surface-2" />
+            <div className="ce-pulse h-2.5 w-11/12 rounded-[3px] bg-ce-surface-2" />
+            <div className="ce-pulse h-2.5 w-2/3 rounded-[3px] bg-ce-surface-2" />
+          </div>
+        ))}
+      </div>
+      <div className="hidden flex-col gap-3 rounded-[10px] border border-ce-rule bg-ce-surface p-4 lg:flex">
+        <div className="ce-pulse aspect-video rounded-[3px] bg-ce-surface-2" />
+        <div className="ce-pulse h-3 w-1/2 rounded-[3px] bg-ce-surface-2" />
+        <div className="ce-pulse h-3 w-1/3 rounded-[3px] bg-ce-surface-2" />
+        <div className="ce-pulse h-3 w-2/5 rounded-[3px] bg-ce-surface-2" />
+      </div>
     </div>
   );
 }
