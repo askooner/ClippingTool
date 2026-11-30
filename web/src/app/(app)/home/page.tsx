@@ -39,7 +39,7 @@ export default async function HomePage() {
       <AutoPoller status={inProgress.length ? "rendering" : "idle"} />
 
       <div className="mx-auto max-w-3xl">
-        <h1 className="text-balance text-[28px] font-semibold leading-tight tracking-tight sm:text-[32px]">
+        <h1 className="text-balance text-[40px] leading-[44px]">
           Turn a long video into clips
         </h1>
         <p className="mb-6 mt-2 text-[15px] text-ce-ink-2">

@@ -1,4 +1,6 @@
 import Link from "next/link";
+
+import { FilmEdge } from "@/components/mono/film-edge";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
@@ -58,14 +60,15 @@ export default async function ProjectPage({
     <div className="mx-auto w-full max-w-[1280px] px-4 pb-28 pt-6 sm:px-8 sm:pt-8">
       <AutoPoller status={project.status} />
 
-      <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
+      <FilmEdge />
+      <div className="mb-8 mt-3 flex flex-wrap items-start justify-between gap-4 border-b border-ce-rule pb-6">
         <div className="min-w-0 flex-1">
           <Link href="/library" className="text-[13px] text-ce-ink-3 hover:text-ce-ink-2">
             Library
           </Link>
           <span className="px-1.5 text-[13px] text-ce-ink-4">/</span>
           <div className="mt-1 flex flex-wrap items-center gap-3">
-            <h1 className="min-w-0 text-balance text-2xl font-semibold leading-tight tracking-tight sm:text-[28px]">
+            <h1 className="min-w-0 text-balance text-[28px] leading-[32px]">
               {project.title || "Untitled episode"}
             </h1>
             <span className={`rounded-[6px] px-2 py-1 ${TONE_CLASSES[st.tone]}`}>

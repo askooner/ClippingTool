@@ -525,6 +525,9 @@ function RenderingSection({ clips, firstRender }: { clips: BoardClip[]; firstRen
 
 const TOO_SHORT_S = 15;
 
+// DESIGN-TODO: brief 4.6 wants found clips as a 9:16 Frame contact sheet with a
+// 9:16 Monitor. Unrendered clips have no frames (only the 16:9 YouTube source),
+// so that needs per-clip thumbnails from the worker: a data change, not a reskin.
 /**
  * The picking view. Strongest clips first (when the analyze scored
  * them), weak or broken ones tucked away, missing captions called out
@@ -1658,14 +1661,15 @@ function CaptionEditor({
         </div>
       ) : null}
       {notes?.checks?.length || notes?.sources?.length ? (
-        <div className="border-t border-ce-rule bg-ce-surface-2 px-3 py-2">
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ce-ink">
+        // Proof card: fact-check notes on paper.
+        <div className="border-t border-ce-paper-rule bg-ce-paper px-4 py-3 text-ce-paper-ink">
+          <div className="ce-meta mb-2 text-ce-paper-ink-2">
             Check before posting
           </div>
           {notes?.checks?.length ? (
-            <ul className="flex list-disc flex-col gap-1 pl-4 text-xs leading-relaxed text-ce-ink-2">
+            <ul className="flex flex-col gap-1.5 text-[13px] leading-relaxed">
               {notes.checks.map((c, i) => (
-                <li key={i}>{c}</li>
+                <li key={i} className="border-l border-ce-paper-rule pl-2.5 underline decoration-dotted decoration-ce-paper-ink-2 underline-offset-4">{c}</li>
               ))}
             </ul>
           ) : null}
@@ -1677,7 +1681,7 @@ function CaptionEditor({
                   href={u}
                   target="_blank"
                   rel="noreferrer"
-                  className="truncate text-[11px] text-ce-ink hover:text-ce-ink"
+                  className="truncate font-mono text-[11px] text-ce-paper-ink-2 hover:text-ce-paper-ink"
                 >
                   {u}
                 </a>
