@@ -972,7 +972,9 @@ function RenderBar({
       cs.font
     ] ?? cs.font;
   return (
-    <div className="fixed inset-x-4 bottom-4 z-30 mx-auto max-w-3xl lg:left-[248px]">
+    // Right-aligned with the content's right edge (page gutter), not
+    // centred on the viewport.
+    <div className="fixed bottom-4 left-4 right-4 z-30 lg:left-auto lg:right-8 lg:w-[min(768px,calc(100vw-232px-64px))]">
       {styleOpen ? (
         <div className="mb-2 max-h-[60vh] overflow-y-auto rounded-[10px] border border-ce-rule bg-ce-surface p-4 ">
           <div className="mb-3 flex items-center justify-between">
@@ -996,7 +998,7 @@ function RenderBar({
           <StylePanel style={style} onChange={onStyleChange} />
         </div>
       ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-ce-rule bg-ce-surface/95 p-3 pl-4 ">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-ce-rule-strong bg-ce-surface-2 p-3 pl-4">
         <div className="min-w-0 text-sm" aria-live="polite">
           {error ? (
             <span className="ce-error text-ce-ink">{error}</span>
