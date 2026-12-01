@@ -24,6 +24,7 @@ import {
 } from "@/app/actions/projects";
 import { ClipPreview } from "@/components/clip-preview";
 import { ClipTile } from "@/components/clip-tile";
+import { downloadClip } from "@/lib/download";
 import { PencilMark } from "@/components/mono/pencil-mark";
 import {
   DEFAULT_STYLE,
@@ -116,9 +117,22 @@ export function ClipsBoard({
   // The page re-polls every few seconds while rendering, and each poll
   // signs fresh URLs. Keep the first URL per clip so videos don't
   // reload (and hover previews don't restart) on every poll.
+  // Signed URLs live 1 hour: keep each one for 40 minutes, then swap in
+  // the fresh one from the latest poll/refresh so nothing goes dead.
   const [urls, setUrls] = useState(signedUrls);
+  const urlAge = useRef<Record<string, number>>({});
   useEffect(() => {
-    setUrls((prev) => ({ ...signedUrls, ...prev }));
+    const now = Date.now();
+    setUrls((prev) => {
+      const next: Record<string, string> = { ...signedUrls };
+      for (const [id, u] of Object.entries(prev)) {
+        const born = urlAge.current[id] ?? now;
+        if (signedUrls[id] && now - born < 40 * 60_000) next[id] = u;
+        else urlAge.current[id] = now;
+      }
+      for (const id of Object.keys(signedUrls)) urlAge.current[id] ??= now;
+      return next;
+    });
   }, [signedUrls]);
 
   // Clips that finish while you're on the page get a moment of
@@ -1444,6 +1458,22 @@ function LoudClip({
   actions: React.ReactNode;
 }) {
   const [draw] = useState(() => !drawnMarks.has(clip.id));
+  // Load one copy first: the player. The darkened background reuses the
+  // same (now cached) file once the player has a frame, instead of two
+  // full downloads racing and showing nothing.
+  const playerRef = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const v = playerRef.current?.querySelector("video");
+    if (!v) return;
+    if (v.readyState >= 2) {
+      setReady(true);
+      return;
+    }
+    const on = () => setReady(true);
+    v.addEventListener("loadeddata", on);
+    return () => v.removeEventListener("loadeddata", on);
+  }, [videoUrl]);
   useEffect(() => {
     drawnMarks.add(clip.id);
   }, [clip.id]);
@@ -1454,7 +1484,7 @@ function LoudClip({
     <div data-register="loud" className="relative">
       {/* Background: the clip itself, darkened. */}
       <div aria-hidden className="pointer-events-none fixed inset-y-0 left-0 right-0 -z-10 overflow-hidden lg:left-[232px]">
-        {videoUrl ? (
+        {videoUrl && ready ? (
           <video src={`${videoUrl}#t=1`} muted playsInline preload="metadata" className="h-full w-full object-cover" />
         ) : null}
         <div className="absolute inset-0 bg-black/55" />
@@ -1493,13 +1523,22 @@ function LoudClip({
         </div>
 
         <div
+          ref={playerRef}
           className="ce-loud-player relative mx-auto"
           // True shape, as tall as min(80dvh, 760px) allows without
           // overflowing its column (a 16:9 render gets a wider, shorter box).
           style={{ aspectRatio: ratio, ["--ce-ratio" as string]: ratioNum(aspect) }}
         >
           {videoUrl ? (
-            <VideoPlayer src={videoUrl} />
+            <>
+              <VideoPlayer src={videoUrl} />
+              {!ready ? (
+                // Honest loading state instead of a black 0:00 player.
+                <div className="ce-pulse pointer-events-none absolute inset-0 flex items-center justify-center rounded-[3px] bg-ce-surface-2 font-mono text-[12px] text-ce-ink-2">
+                  Loading clip…
+                </div>
+              ) : null}
+            </>
           ) : (
             <div className="flex h-full items-center justify-center rounded-[3px] bg-ce-surface-2 text-xs text-ce-ink-2">
               Preview unavailable. Reload the page.
@@ -1949,41 +1988,38 @@ function DownloadButton({
   filename: string;
 }) {
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  const [dlError, setDlError] = useState<string | null>(null);
 
   async function onClick() {
     if (!videoUrl) return;
     setState("busy");
+    setDlError(null);
     try {
-      const res = await fetch(videoUrl);
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(objUrl), 5_000);
+      await downloadClip(clipId, videoUrl, filename);
       setState("done");
       markClipDownloaded(clipId).catch(() => {});
-    } catch {
+    } catch (e) {
       setState("idle");
+      setDlError(e instanceof Error ? e.message : "Download failed.");
     }
   }
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={state === "busy" || !videoUrl}
-      className={btn.primaryM}
-    >
-      {state === "busy"
-        ? "Downloading…"
-        : state === "done"
-          ? "Downloaded ✓"
-          : "Download MP4"}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={state === "busy" || !videoUrl}
+        className={btn.primaryM}
+      >
+        {state === "busy"
+          ? "Downloading…"
+          : state === "done"
+            ? "Downloaded ✓"
+            : "Download MP4"}
+      </button>
+      {dlError ? <span className="ce-error text-[12px]">{dlError}</span> : null}
+    </>
   );
 }
 

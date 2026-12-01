@@ -1133,3 +1133,23 @@ function makeFakeClips(projectId: string, userId: string) {
     aspect_ratio: "9:16",
   }));
 }
+
+
+/**
+ * A fresh signed URL for one rendered clip. Downloads always use this,
+ * because the page's URLs are signed for 1 hour and a long-open tab
+ * would otherwise save Supabase's "expired" error as the .mp4.
+ */
+export async function getFreshClipUrl(clipId: string): Promise<string | null> {
+  const supabase = await createClient();
+  const { data: row } = await supabase
+    .from("clips")
+    .select("clip_storage_path")
+    .eq("id", clipId)
+    .single();
+  if (!row?.clip_storage_path) return null;
+  const { data } = await supabase.storage
+    .from("clips")
+    .createSignedUrl(row.clip_storage_path, 60 * 60);
+  return data?.signedUrl ?? null;
+}

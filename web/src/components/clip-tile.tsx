@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { markClipDownloaded } from "@/app/actions/projects";
+import { downloadClip } from "@/lib/download";
 import { PencilMark } from "@/components/mono/pencil-mark";
 import { ratioOf } from "@/lib/aspect";
 
@@ -76,15 +77,11 @@ export function ClipTile({
     if (!clip.videoUrl) return;
     setDl("busy");
     try {
-      const blob = await (await fetch(clip.videoUrl)).blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${clip.title.replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "")}.mp4`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      await downloadClip(
+        clip.id,
+        clip.videoUrl,
+        `${clip.title.replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "")}.mp4`,
+      );
       setDl("done");
       markClipDownloaded(clip.id).catch(() => {});
     } catch {
