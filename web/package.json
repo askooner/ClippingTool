@@ -5,7 +5,11 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "lint:design": "node scripts/design-lint.mjs",
+    "lint": "tsc --noEmit && node scripts/design-lint.mjs",
+    "test:design": "playwright test",
+    "test:design:login": "node tests/design/login.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.10.3",
@@ -15,6 +19,7 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",

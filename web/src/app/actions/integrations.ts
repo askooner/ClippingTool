@@ -56,7 +56,7 @@ export async function saveTypefullyKey(
   );
   if (error) return { ok: false, error: error.message };
 
-  revalidatePath("/account");
+  revalidatePath("/settings");
   return { ok: true };
 }
 
@@ -77,7 +77,7 @@ export async function disconnectTypefully(): Promise<{
     .eq("user_id", user.id)
     .eq("provider", "typefully");
   if (error) return { ok: false, error: error.message };
-  revalidatePath("/account");
+  revalidatePath("/settings");
   return { ok: true };
 }
 
@@ -207,7 +207,7 @@ export async function pushClipToTypefully(
       return {
         ok: false,
         error:
-          "Typefully rejected the request (auth). Double-check your API key in /account. " +
+          "Typefully rejected the request (auth). Double-check your API key in Settings. " +
           `Server said: ${txt.slice(0, 200)}`,
       };
     }
@@ -254,6 +254,13 @@ export async function pushClipToTypefully(
       };
     }
   }
+
+  // Clips list shows "In Typefully". Best-effort (needs migration 0020).
+  await supabase
+    .from("clips")
+    .update({ posted_at: new Date().toISOString() })
+    .eq("id", clipId);
+  revalidatePath("/clips");
 
   return {
     ok: true,

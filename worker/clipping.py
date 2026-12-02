@@ -37,7 +37,12 @@ from typing import Any, Callable
 # check runs again on the clamped range. It's flagged (not rendered
 # until a human retrims) only if that check can't confirm a real end.
 MAX_CLIP_SECONDS = 300.0
-MIN_CLIP_SECONDS = 5.0
+MIN_CLIP_SECONDS = 15.0
+# A refinement pass may nudge a clip; it may not collapse one. A pass
+# whose result is shorter than this, or keeps less than SHRINK_KEEP of
+# the range it was given, is treated as a model error and ignored.
+SHRINK_FLOOR_S = 20.0
+SHRINK_KEEP = 0.35
 CONTEXT_WINDOW_S = 90.0
 # Start pass: how much lead-in before / how much of the clip it sees.
 START_BEFORE_S = 60.0
@@ -391,6 +396,15 @@ def verify_pass(
         return e_id, f"verify pass error: {type(e).__name__}: {e}"[:300]
 
 
+def shrink_ok(sentences: list[dict], old: tuple[int, int], new: tuple[int, int]) -> bool:
+    """False when a pass would collapse the clip (see SHRINK_FLOOR_S)."""
+    before = span_seconds(sentences, *old)
+    after = span_seconds(sentences, *new)
+    if after >= before:
+        return True
+    return after >= min(SHRINK_FLOOR_S, before) and after >= SHRINK_KEEP * before
+
+
 def clamp_to_max(sentences: list[dict], a: int, b: int) -> tuple[int, bool]:
     """If S{a}..S{b} runs past MAX_CLIP_SECONDS, return the last end id
     that fits (and True). A single sentence longer than the max is
@@ -439,10 +453,17 @@ def refine_clips(
     def work(c: dict) -> dict:
         notes = [f"p1 S{c['start_id']}-S{c['end_id']}"]
         a, b, why = boundary_pass(c, sentences, ask_json)
-        c = {**c, "start_id": a, "end_id": b}
-        notes.append(f"p2 S{a}-S{b} ({why})")
+        if shrink_ok(sentences, (c["start_id"], c["end_id"]), (a, b)):
+            c = {**c, "start_id": a, "end_id": b}
+            notes.append(f"p2 S{a}-S{b} ({why})")
+        else:
+            notes.append(f"p2 REJECTED S{a}-S{b}: would collapse the clip ({why})")
         new_start, why = start_pass(c, sentences, ask_json)
-        if new_start != c["start_id"]:
+        if new_start != c["start_id"] and not shrink_ok(
+            sentences, (c["start_id"], c["end_id"]), (new_start, c["end_id"])
+        ):
+            notes.append(f"start REJECTED S{c['start_id']}→S{new_start}: would collapse the clip ({why})")
+        elif new_start != c["start_id"]:
             notes.append(f"start S{c['start_id']}→S{new_start} ({why})")
             c["start_id"] = new_start
         else:
@@ -450,7 +471,11 @@ def refine_clips(
         if weak_open(sentences[c["start_id"]]["text"]):
             notes.append("WARN weak-looking open")
         last, why = verify_pass(c, sentences, ask_json)
-        if last < c["end_id"]:
+        if last < c["end_id"] and not shrink_ok(
+            sentences, (c["start_id"], c["end_id"]), (c["start_id"], last)
+        ):
+            notes.append(f"p3 REJECTED trim S{c['end_id']}→S{last}: would collapse the clip ({why})")
+        elif last < c["end_id"]:
             notes.append(f"p3 trim S{c['end_id']}→S{last} ({why})")
             c["end_id"] = last
         else:
@@ -467,6 +492,11 @@ def refine_clips(
             if why.startswith(("verify pass error", "verify pass returned invalid")):
                 unconfirmed = True
                 notes.append(f"post-clamp end check failed ({why})")
+            elif last < c["end_id"] and not shrink_ok(
+                sentences, (c["start_id"], c["end_id"]), (c["start_id"], last)
+            ):
+                unconfirmed = True
+                notes.append(f"post-clamp trim REJECTED S{c['end_id']}→S{last} ({why})")
             elif last < c["end_id"]:
                 notes.append(f"post-clamp trim S{c['end_id']}→S{last} ({why})")
                 c["end_id"] = last

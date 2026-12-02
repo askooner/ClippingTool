@@ -1,10 +1,20 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 
 import {
+  cancelRender,
   getSourcePreviewUrl,
+  markClipDownloaded,
   regenerateClipCaption,
   retryRenderClip,
   startRender,
@@ -13,10 +23,20 @@ import {
   updateClipStyle,
 } from "@/app/actions/projects";
 import { ClipPreview } from "@/components/clip-preview";
-import { DEFAULT_STYLE, StylePanel, type RenderStyle } from "@/components/style-panel";
+import { ClipTile } from "@/components/clip-tile";
+import { downloadClip } from "@/lib/download";
+import { PencilMark } from "@/components/mono/pencil-mark";
+import {
+  DEFAULT_STYLE,
+  StylePanel,
+  type RenderStyle,
+} from "@/components/style-panel";
 import { PushToTypefullyButton } from "@/components/push-to-typefully";
 import { TrimWidget } from "@/components/trim-widget";
 import { MAX_CLIP_SECONDS } from "@/lib/clip-limits";
+import { justifiedStyle, ratioOf } from "@/lib/aspect";
+import { clipStatus, TONE_OVERLAY } from "@/lib/status";
+import { btn } from "@/lib/ui";
 import { VideoPlayer } from "@/components/video-player";
 
 export type BoardClip = {
@@ -28,7 +48,11 @@ export type BoardClip = {
   speaker_label: string | null;
   transcript_excerpt: string | null;
   transcript_raw: string | null;
-  transcript_segments: Array<{ start: number; end: number; text: string }> | null;
+  transcript_segments: Array<{
+    start: number;
+    end: number;
+    text: string;
+  }> | null;
   pull_quote: string | null;
   selected: boolean;
   aspect_ratio: string | null;
@@ -36,68 +60,117 @@ export type BoardClip = {
   style_locked: boolean;
   render_status: string;
   error_message: string | null;
-  // Set by analyze when a clip lands on / over the max duration —
-  // almost always means the end was chosen by the cap, not the
-  // thought. Flagged clips can't be rendered until retrimmed.
+  // Set by analyze when a clip hit the max duration; the end may have
+  // been chosen by the cap, not the thought. A warning, never a block.
   boundary_flag: string | null;
   caption_x: string | null;
+  // Claude's 1-5 strength estimate; null on older clips.
+  score?: number | null;
+  downloaded_at?: string | null;
+  posted_at?: string | null;
   // Caption guide output: hook options (recommended first) and what a
   // human should verify before posting.
-  caption_hooks: string[] | null;
-  caption_notes: { checks?: string[]; sources?: string[] } | null;
+  caption_hooks?: string[] | null;
+  caption_notes?: { checks?: string[]; sources?: string[] } | null;
   caption_instagram: string | null;
   caption_youtube: string | null;
   caption_linkedin: string | null;
 };
 
+type SourcePreview = {
+  kind: "youtube_url" | "upload";
+  source_ref: string;
+  url: string | null;
+};
+
 /**
- * Focus-mode layout for a project.
- * - Left rail: compact list of every clip, with checkbox + status.
- * - Main pane: the focused clip only — video (if rendered) or
- *   style controls (if candidate), caption editor, fidelity pill.
- * - Sticky action bar: render-selected control when anything is
- *   ticked.
- * Style panel is shared across all candidates in one render batch,
- * so it lives at the top of the main pane when a candidate is
- * focused. Rendered clips have their style baked in — the panel
- * disappears for them.
+ * Two moods, two views. The gallery is for picking: every clip as a
+ * card with its hook, a checkbox, and one render bar. The editor is
+ * for polishing one clip at a time, in tabs. `?clip=<id>` opens the
+ * editor so Back returns to the gallery.
  */
 export function ClipsBoard({
   clips: initialClips,
   projectId,
   signedUrls,
+  defaultStyle,
+  episodeTitle,
 }: {
   clips: BoardClip[];
   projectId: string;
   signedUrls: Record<string, string>;
+  defaultStyle?: RenderStyle | null;
+  episodeTitle?: string | null;
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const focusedId = searchParams.get("clip");
   const [clips, setClips] = useState(initialClips);
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [style, setStyle] = useState<RenderStyle>(DEFAULT_STYLE);
-  const [focusedId, setFocusedId] = useState<string>(
-    initialClips.find((c) => c.render_status === "done")?.id ??
-      initialClips[0]?.id ??
-      "",
+  const [style, setStyle] = useState<RenderStyle>(
+    defaultStyle ?? DEFAULT_STYLE,
   );
+  const [preview, setPreview] = useState<SourcePreview | null>(null);
 
-  // Fetch the source preview once per project so the candidate
-  // editor can scrub against real video (YouTube iframe or signed
-  // upload URL). Cheap: one server round-trip per page load.
-  const [preview, setPreview] = useState<{
-    kind: "youtube_url" | "upload";
-    source_ref: string;
-    url: string | null;
-  } | null>(null);
+  // The page re-polls every few seconds while rendering, and each poll
+  // signs fresh URLs. Keep the first URL per clip so videos don't
+  // reload (and hover previews don't restart) on every poll.
+  // Signed URLs live 1 hour: keep each one for 40 minutes, then swap in
+  // the fresh one from the latest poll/refresh so nothing goes dead.
+  const [urls, setUrls] = useState(signedUrls);
+  const urlAge = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const now = Date.now();
+    setUrls((prev) => {
+      const next: Record<string, string> = { ...signedUrls };
+      for (const [id, u] of Object.entries(prev)) {
+        const born = urlAge.current[id] ?? now;
+        if (signedUrls[id] && now - born < 40 * 60_000) next[id] = u;
+        else urlAge.current[id] = now;
+      }
+      for (const id of Object.keys(signedUrls)) urlAge.current[id] ??= now;
+      return next;
+    });
+  }, [signedUrls]);
+
+  // Clips that finish while you're on the page get a moment of
+  // recognition, and the tab title says so if you're elsewhere.
+  const prevStatus = useRef<Record<string, string>>({});
+  const [fresh, setFresh] = useState<Record<string, true>>({});
+  useEffect(() => {
+    const done: string[] = [];
+    for (const c of initialClips) {
+      const was = prevStatus.current[c.id];
+      if (was && was !== "done" && c.render_status === "done") done.push(c.id);
+      prevStatus.current[c.id] = c.render_status;
+    }
+    if (!done.length) return;
+    setFresh((f) => ({ ...f, ...Object.fromEntries(done.map((id) => [id, true as const])) }));
+    const base = document.title.replace(/^✓ \d+ ready · /, "");
+    document.title = `✓ ${done.length} ready · ${base}`;
+    const t = setTimeout(() => {
+      document.title = base;
+      setFresh({});
+    }, 20_000);
+    return () => clearTimeout(t);
+  }, [initialClips]);
+
+  useEffect(() => {
+    setClips(initialClips);
+    // A fresh server snapshot means the render request landed.
+    setRendering(false);
+  }, [initialClips]);
+
+  // Source preview for the editor (YouTube iframe or signed upload).
   useEffect(() => {
     let cancelled = false;
     getSourcePreviewUrl(projectId).then((res) => {
       if (cancelled) return;
       if (res.ok && res.kind && res.source_ref) {
         setPreview({
-          kind: res.kind as "youtube_url" | "upload",
+          kind: res.kind as SourcePreview["kind"],
           source_ref: res.source_ref,
           url: res.url ?? null,
         });
@@ -108,19 +181,33 @@ export function ClipsBoard({
     };
   }, [projectId]);
 
-  // Keyboard nav: j/k or ↑/↓ move between clips in the rail. Skip
-  // when the user is typing in an input/textarea so we don't hijack
-  // the caption editor.
+  const openClip = useCallback((id: string | null) => {
+    const params = new URLSearchParams(window.location.search);
+    if (id) params.set("clip", id);
+    else params.delete("clip");
+    const q = params.toString();
+    window.history.pushState(null, "", q ? `?${q}` : window.location.pathname);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const focused = useMemo(
+    () => (focusedId ? (clips.find((c) => c.id === focusedId) ?? null) : null),
+    [clips, focusedId],
+  );
+
+  // j/k (or arrows) move between clips in the editor; Esc goes back.
   useEffect(() => {
+    if (!focused) return;
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement | null;
-      const tag = t?.tagName;
       if (
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        tag === "SELECT" ||
-        t?.isContentEditable
-      ) {
+        t &&
+        (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) ||
+          t.isContentEditable)
+      )
+        return;
+      if (e.key === "Escape") {
+        openClip(null);
         return;
       }
       const step =
@@ -129,91 +216,101 @@ export function ClipsBoard({
           : e.key === "k" || e.key === "ArrowUp"
             ? -1
             : 0;
-      if (!step) return;
+      if (!step || !focused) return;
       e.preventDefault();
-      setClips((current) => {
-        const idx = current.findIndex((c) => c.id === focusedId);
-        if (idx === -1) return current;
-        const next = current[Math.max(0, Math.min(current.length - 1, idx + step))];
-        if (next) setFocusedId(next.id);
-        return current;
-      });
+      const idx = clips.findIndex((c) => c.id === focused.id);
+      const next = clips[Math.max(0, Math.min(clips.length - 1, idx + step))];
+      if (next && next.id !== focused.id) openClip(next.id);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [focusedId]);
+  }, [clips, focused, openClip]);
 
-  // Keep local state in sync when the parent hands us fresh clips
-  // (after router.refresh).
-  useEffect(() => {
-    setClips(initialClips);
-  }, [initialClips]);
-
-  const focused = useMemo(
-    () => clips.find((c) => c.id === focusedId) ?? clips[0] ?? null,
-    [clips, focusedId],
-  );
-
-  const selectedCandidateCount = clips.filter(
-    (c) => c.selected && c.render_status !== "done",
+  // Once sent to render, a clip leaves the picking list and shows up
+  // under "Rendering", then "Ready": one place per stage.
+  const isRendering = (c: BoardClip) =>
+    c.render_status === "rendering" || (c.selected && c.render_status === "pending" && rendering);
+  const candidates = clips.filter((c) => c.render_status !== "done" && !isRendering(c));
+  const inRender = clips.filter(isRendering);
+  const selectedCount = clips.filter(
+    (c) =>
+      c.selected &&
+      c.render_status !== "done" &&
+      c.render_status !== "rendering",
   ).length;
+  const inFlight = clips.filter(
+    (c) =>
+      c.render_status === "rendering" ||
+      (c.selected && c.render_status === "pending" && rendering),
+  ).length;
+
+  // Captions are written on demand (one Claude call each), only for
+  // clips someone actually wants. Ticking a clip without one starts it.
+  const [writing, setWriting] = useState<Record<string, true>>({});
+  const [captionError, setCaptionError] = useState<string | null>(null);
+  const writeCaption = useCallback(async (clipId: string) => {
+    setWriting((w) => ({ ...w, [clipId]: true }));
+    const res = await regenerateClipCaption(clipId);
+    setWriting((w) => {
+      const { [clipId]: _, ...rest } = w;
+      return rest;
+    });
+    if (res.ok && res.caption) {
+      setClips((prev) => prev.map((c) => (c.id === clipId ? { ...c, caption_x: res.caption! } : c)));
+    } else {
+      setCaptionError(
+        /credit balance/i.test(res.error ?? "")
+          ? "Couldn't write the caption: your Anthropic credits ran out."
+          : (res.error ?? "Couldn't write the caption."),
+      );
+    }
+  }, []);
 
   function toggle(clipId: string, next: boolean) {
     setClips((prev) =>
       prev.map((c) => (c.id === clipId ? { ...c, selected: next } : c)),
     );
+    const clip = clips.find((c) => c.id === clipId);
+    if (next && clip && !(clip.caption_x ?? "").trim() && !writing[clipId]) {
+      void writeCaption(clipId);
+    }
     startTransition(async () => {
       await toggleClipSelected(clipId, next);
     });
   }
 
   function bulkToggle(next: boolean) {
-    // Only apply to candidates — never touch already-rendered clips.
-    const candidates = clips.filter(
-      (c) => c.render_status !== "done" && !(next && c.boundary_flag),
+    const targets = candidates.filter(
+      (c) => c.render_status !== "rendering" && !(next && c.boundary_flag),
     );
-    const ids = new Set(candidates.map((c) => c.id));
+    const ids = new Set(targets.map((c) => c.id));
     setClips((prev) =>
       prev.map((c) => (ids.has(c.id) ? { ...c, selected: next } : c)),
     );
     startTransition(async () => {
-      await Promise.all(candidates.map((c) => toggleClipSelected(c.id, next)));
+      await Promise.all(targets.map((c) => toggleClipSelected(c.id, next)));
     });
+    if (next) {
+      const queue = targets.filter((c) => !(c.caption_x ?? "").trim() && !writing[c.id]);
+      const run = async () => {
+        while (queue.length) await writeCaption(queue.shift()!.id);
+      };
+      void Promise.all([run(), run()]);
+    }
   }
 
-  function updateCaption(clipId: string, captionX: string) {
+  function patchClip(clipId: string, patch: Partial<BoardClip>) {
     setClips((prev) =>
-      prev.map((c) => (c.id === clipId ? { ...c, caption_x: captionX } : c)),
-    );
-  }
-
-  function updateRange(clipId: string, start: number, end: number) {
-    setClips((prev) =>
-      prev.map((c) =>
-        c.id === clipId
-          ? { ...c, start_seconds: start, end_seconds: end, boundary_flag: null }
-          : c,
-      ),
+      prev.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
     );
   }
 
   function saveClipStyle(clipId: string, next: RenderStyle) {
-    // Optimistic: mark this clip as locked + its style is `next`.
-    setClips((prev) =>
-      prev.map((c) =>
-        c.id === clipId
-          ? {
-              ...c,
-              style_locked: true,
-              aspect_ratio: next.aspect_ratio,
-              caption_style: next.caption_style as unknown as Record<
-                string,
-                unknown
-              >,
-            }
-          : c,
-      ),
-    );
+    patchClip(clipId, {
+      style_locked: true,
+      aspect_ratio: next.aspect_ratio,
+      caption_style: next.caption_style as unknown as Record<string, unknown>,
+    });
     startTransition(async () => {
       await updateClipStyle(clipId, {
         aspect_ratio: next.aspect_ratio,
@@ -222,12 +319,8 @@ export function ClipsBoard({
     });
   }
 
-  function unlockClipStyle(clipId: string) {
-    setClips((prev) =>
-      prev.map((c) =>
-        c.id === clipId ? { ...c, style_locked: false } : c,
-      ),
-    );
+  function resetClipStyle(clipId: string) {
+    patchClip(clipId, { style_locked: false });
     startTransition(async () => {
       await updateClipStyle(
         clipId,
@@ -244,493 +337,957 @@ export function ClipsBoard({
   }
 
   async function onRender() {
-    if (selectedCandidateCount === 0) return;
+    if (selectedCount === 0) return;
     setError(null);
     setRendering(true);
     const result = await startRender(projectId, style);
     if (!result.ok) {
-      setError(result.error ?? "Something went wrong.");
+      setError(result.error ?? "The render didn't start. Try again.");
       setRendering(false);
       return;
     }
+    // Optimistic: selected clips show "Queued" until the poll lands.
+    setClips((prev) =>
+      prev.map((c) =>
+        c.selected && c.render_status !== "done"
+          ? { ...c, render_status: "rendering" }
+          : c,
+      ),
+    );
     router.refresh();
   }
 
-  if (!focused) {
+  if (focused) {
+    const idx = clips.findIndex((c) => c.id === focused.id);
+    // Shaping a clip: the working register (presentation only).
     return (
-      <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-8 text-center text-zinc-400">
-        No clips found.
+      <div data-register="working">
+      <ClipEditor
+        key={focused.id}
+        episodeTitle={episodeTitle ?? null}
+        clip={focused}
+        index={idx}
+        total={clips.length}
+        prevId={clips[idx - 1]?.id ?? null}
+        nextId={clips[idx + 1]?.id ?? null}
+        onOpen={openClip}
+        videoUrl={urls[focused.id]}
+        preview={preview}
+        batchStyle={style}
+        onToggle={(next) => toggle(focused.id, next)}
+        onClipStyleChange={(next) => saveClipStyle(focused.id, next)}
+        onClipStyleReset={() => resetClipStyle(focused.id)}
+        onCaptionChange={(cap) => patchClip(focused.id, { caption_x: cap })}
+        onRangeChange={(s, e) =>
+          patchClip(focused.id, {
+            start_seconds: s,
+            end_seconds: e,
+            boundary_flag: null,
+          })
+        }
+        onRendered={() => router.refresh()}
+        disabled={rendering}
+      />
       </div>
     );
   }
 
-  const barVisible = selectedCandidateCount > 0 || !!error;
+  const allSelected =
+    candidates.length > 0 && candidates.every((c) => c.selected);
+  const ready = clips.filter((c) => c.render_status === "done");
+  const barVisible = selectedCount > 0 || inFlight > 0 || !!error;
+
   return (
-    <div className={`flex flex-col gap-4 ${barVisible ? "pb-24" : ""}`}>
-      {/* Mobile: horizontal-scrolling rail at the top so users don't
-          have to scroll 20 vertical cards to reach the focused clip. */}
-      <div className="lg:hidden">
-        <MobileRail
-          clips={clips}
-          focusedId={focused.id}
-          onFocus={setFocusedId}
-          onToggle={toggle}
+    // Bar clearance lives inside the pick list (so the sticky player's
+    // grid row reaches the page bottom). Only boards without a pick list
+    // need it here.
+    <div className={`flex flex-col gap-12 ${barVisible && candidates.length === 0 ? "pb-[var(--ce-bottom-bar-space)]" : ""}`}>
+      {inRender.length ? (
+        <RenderingSection clips={inRender} firstRender={ready.length === 0} />
+      ) : null}
+
+      {ready.length ? (
+        <section>
+          <div className="mb-4 flex items-baseline justify-between gap-3">
+            <h2 className="text-lg font-semibold">
+              Ready
+              <span className="ml-2 text-sm font-normal text-ce-ink-3">{ready.length}</span>
+            </h2>
+            <span className="text-[13px] text-ce-ink-3">Download or copy the caption right here. Click a clip to post or tweak it.</span>
+          </div>
+          {/* Justified rows: each rendered clip keeps its real shape. */}
+          <ul className="flex flex-wrap gap-x-4 gap-y-6">
+            {ready.map((c) => (
+              <li key={c.id} className="min-w-0" style={justifiedStyle(ratioOf(c.aspect_ratio), 220)}>
+                <ClipTile
+                  clip={{
+                    id: c.id,
+                    projectId,
+                    title: c.title,
+                    episode: null,
+                    duration: c.end_seconds - c.start_seconds,
+                    aspect: c.aspect_ratio ?? style.aspect_ratio,
+                    status: c.posted_at ? "posted" : c.downloaded_at ? "downloaded" : "ready",
+                    videoUrl: urls[c.id] ?? null,
+                    caption: c.caption_x,
+                  }}
+                  onOpen={() => openClip(c.id)}
+                  fresh={!!fresh[c.id]}
+                />
+              </li>
+            ))}
+            <li aria-hidden className="h-0" style={{ flexGrow: 10, flexBasis: 0 }} />
+          </ul>
+        </section>
+      ) : null}
+
+      {candidates.length ? (
+        <ReviewList
+          candidates={candidates}
+          allSelected={allSelected}
           onBulkToggle={bulkToggle}
-          disabled={rendering}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[240px_1fr] lg:gap-10">
-        {/* Desktop: full vertical rail sidebar. */}
-        <div className="hidden lg:block">
-          <ClipRail
-            clips={clips}
-            focusedId={focused.id}
-            onFocus={setFocusedId}
-            onToggle={toggle}
-            onBulkToggle={bulkToggle}
-            disabled={rendering}
-          />
-        </div>
-
-        <MainPane
-          clip={focused}
-          videoUrl={signedUrls[focused.id]}
+          onOpen={openClip}
+          onToggle={toggle}
+          writing={writing}
+          captionError={captionError}
+          onRangeChange={(id, st, en) =>
+            patchClip(id, { start_seconds: st, end_seconds: en, boundary_flag: null })
+          }
           preview={preview}
           style={style}
-          onStyleChange={setStyle}
-          onClipStyleChange={(next) => saveClipStyle(focused.id, next)}
-          onClipStyleUnlock={() => unlockClipStyle(focused.id)}
-          onCaptionChange={(cap) => updateCaption(focused.id, cap)}
-          onRangeChange={(s, e) => updateRange(focused.id, s, e)}
-          onToggle={(next) => toggle(focused.id, next)}
           disabled={rendering}
         />
-      </div>
+      ) : null}
 
       {barVisible ? (
-        <div className="fixed inset-x-4 bottom-4 z-20 mx-auto flex w-auto max-w-3xl items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/95 p-3 shadow-2xl backdrop-blur sm:inset-x-0 sm:w-full sm:px-4">
-          <div className="text-sm">
-            {error ? (
-              <span className="text-red-300">{error}</span>
-            ) : (
-              <span className="text-zinc-400">
-                <span className="font-semibold text-white">
-                  {selectedCandidateCount}
-                </span>{" "}
-                clip{selectedCandidateCount === 1 ? "" : "s"} selected · style
-                applies to all
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onRender}
-            disabled={selectedCandidateCount === 0 || rendering}
-            className="rounded-md bg-indigo-500 px-5 py-2.5 text-sm font-medium text-white shadow transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {rendering
-              ? "Kicking off render…"
-              : `Render ${selectedCandidateCount} →`}
-          </button>
-        </div>
+        <RenderBar
+          selectedCount={selectedCount}
+          firstRender={ready.length === 0}
+          inFlight={inFlight}
+          error={error}
+          rendering={rendering}
+          style={style}
+          onStyleChange={setStyle}
+          onRender={onRender}
+          onStop={async () => {
+            const res = await cancelRender(projectId);
+            if (!res.ok) setError(res.error ?? "Couldn't stop the render.");
+            router.refresh();
+          }}
+        />
       ) : null}
     </div>
   );
 }
 
-function ClipRail({
-  clips,
-  focusedId,
-  onFocus,
-  onToggle,
-  onBulkToggle,
-  disabled,
-}: {
-  clips: BoardClip[];
-  focusedId: string;
-  onFocus: (id: string) => void;
-  onToggle: (id: string, next: boolean) => void;
-  onBulkToggle: (next: boolean) => void;
-  disabled: boolean;
-}) {
-  const candidates = clips.filter((c) => c.render_status !== "done");
-  const allSelected =
-    candidates.length > 0 && candidates.every((c) => c.selected);
-  const anySelected = candidates.some((c) => c.selected);
+/** Clips on their way: one card each, with honest timing. */
+function RenderingSection({ clips, firstRender }: { clips: BoardClip[]; firstRender: boolean }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  // When this browser first saw each clip rendering (survives reloads).
+  const [since, setSince] = useState<Record<string, number>>({});
+  useEffect(() => {
+    setSince((prev) => {
+      const next = { ...prev };
+      for (const c of clips) {
+        if (next[c.id]) continue;
+        const key = `clipengine.render.${c.id}`;
+        let t = Date.now();
+        try {
+          const saved = Number(window.sessionStorage.getItem(key));
+          if (saved) t = saved;
+          else window.sessionStorage.setItem(key, String(t));
+        } catch {
+          /* storage blocked */
+        }
+        next[c.id] = t;
+      }
+      return next;
+    });
+  }, [clips]);
 
   return (
-    <aside className="lg:sticky lg:top-6 lg:h-[calc(100vh-3rem)] lg:overflow-y-auto">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-zinc-500">
-          {clips.length} clip{clips.length === 1 ? "" : "s"}
-        </span>
-        {candidates.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => onBulkToggle(!allSelected)}
-            disabled={disabled}
-            className="text-[11px] text-zinc-500 hover:text-zinc-200 disabled:opacity-50"
-          >
-            {allSelected ? "Clear all" : "Select all"}
+    <section>
+      <div className="mb-4">
+        <h2 className="text-lg font-semibold">
+          Rendering
+          <span className="ml-2 text-sm font-normal text-ce-ink-3">{clips.length}</span>
+        </h2>
+        <p className="mt-0.5 text-[13px] text-ce-ink-3">
+          {firstRender
+            ? "The first render downloads the episode once, so it takes a few minutes. After that, about a minute per clip. You can leave; they'll be under Ready."
+            : "About a minute per clip. You can leave; they'll be under Ready."}
+        </p>
+      </div>
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {clips.map((c) => {
+          const secs = since[c.id] ? Math.max(0, Math.floor((now - since[c.id]) / 1000)) : 0;
+          return (
+            <li key={c.id} className="rounded-[10px] border border-ce-rule bg-ce-surface p-4">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="truncate text-[15px] font-medium">{c.title}</span>
+                <span className="flex-shrink-0 font-mono text-[12px] tabular-nums text-ce-ink-3">
+                  {formatClock(c.end_seconds - c.start_seconds)}
+                </span>
+              </div>
+              <div className="mt-3 h-0.5 overflow-hidden bg-ce-rule">
+                <div className="h-full w-1/3 animate-[slide_1.6s_ease-in-out_infinite] bg-ce-ink motion-reduce:animate-none" />
+              </div>
+              <div className="mt-2 font-mono text-[11px] tabular-nums text-ce-ink-3">
+                <span aria-hidden className="ce-spin mr-1.5 inline-block">◐</span>
+                {c.render_status === "pending" ? "Starting…" : `Rendering · ${formatClock(secs)}`}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+const TOO_SHORT_S = 15;
+
+// DESIGN-TODO: brief 4.6 wants found clips as a 9:16 Frame contact sheet with a
+// 9:16 Monitor. Unrendered clips have no frames (only the 16:9 YouTube source),
+// so that needs per-clip thumbnails from the worker: a data change, not a reskin.
+/**
+ * The picking view. Strongest clips first (when the analyze scored
+ * them), weak or broken ones tucked away, missing captions called out
+ * with a one-click fix.
+ */
+function ReviewList({
+  candidates,
+  allSelected,
+  onBulkToggle,
+  onOpen,
+  onToggle,
+  writing,
+  captionError,
+  onRangeChange,
+  preview,
+  style,
+  disabled,
+}: {
+  candidates: BoardClip[];
+  allSelected: boolean;
+  onBulkToggle: (next: boolean) => void;
+  onOpen: (id: string) => void;
+  onToggle: (id: string, next: boolean) => void;
+  writing: Record<string, true>;
+  captionError: string | null;
+  onRangeChange: (id: string, start: number, end: number) => void;
+  preview: SourcePreview | null;
+  style: RenderStyle;
+  disabled: boolean;
+}) {
+  const usable = candidates.filter((c) => c.end_seconds - c.start_seconds >= TOO_SHORT_S);
+  const tooShort = candidates.filter((c) => c.end_seconds - c.start_seconds < TOO_SHORT_S);
+  // A short list needs no "Top picks" split; only older long lists do.
+  const scored = usable.length > 8 && usable.some((c) => typeof c.score === "number");
+  const top = usable.filter((c) => (c.score ?? 0) >= 4);
+  const [view, setView] = useState<"top" | "all">(scored && top.length ? "top" : "all");
+  const [showShort, setShowShort] = useState(false);
+  const shown = view === "top" ? top : usable;
+  const listed = showShort ? [...shown, ...tooShort] : shown;
+  const speakers = new Set(candidates.map((c) => c.speaker_label).filter(Boolean));
+  const showSpeaker = speakers.size > 1;
+
+  // The clip playing in the side pane. Desktop reviews in place;
+  // phones (no pane) open the full editor instead.
+  const [activeId, setActiveId] = useState<string | null>(shown[0]?.id ?? null);
+  // If the playing clip leaves the list (sent to render), move to the
+  // one that took its place instead of jumping back to the top.
+  const lastIdx = useRef(0);
+  const found = listed.findIndex((c) => c.id === activeId);
+  if (found >= 0) lastIdx.current = found;
+  const active =
+    (found >= 0 ? listed[found] : listed[Math.min(lastIdx.current, listed.length - 1)]) ?? null;
+  const rowRefs = useRef<Record<string, HTMLLIElement | null>>({});
+
+  function pick(id: string) {
+    if (window.matchMedia("(min-width: 1024px)").matches) setActiveId(id);
+    else onOpen(id);
+  }
+
+  // j/k or arrows move, x or space ticks, Enter opens the editor.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement | null;
+      if (t && (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.isContentEditable)) return;
+      if (!active || e.metaKey || e.ctrlKey || e.altKey) return;
+      const idx = listed.findIndex((c) => c.id === active.id);
+      const step = e.key === "j" || e.key === "ArrowDown" ? 1 : e.key === "k" || e.key === "ArrowUp" ? -1 : 0;
+      if (step) {
+        e.preventDefault();
+        const next = listed[Math.max(0, Math.min(listed.length - 1, idx + step))];
+        if (next) {
+          setActiveId(next.id);
+          rowRefs.current[next.id]?.scrollIntoView({ block: "nearest" });
+        }
+      } else if (e.key === "x" || (e.key === " " && t?.tagName !== "BUTTON")) {
+        e.preventDefault();
+        if (active.render_status !== "rendering") onToggle(active.id, !active.selected);
+      } else if (e.key === "Enter" && t?.tagName !== "BUTTON") {
+        onOpen(active.id);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, listed, onOpen, onToggle]);
+
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">
+            Pick your clips
+            <span className="ml-2 text-sm font-normal text-ce-ink-3">{usable.length}</span>
+          </h2>
+          <p className="mt-0.5 text-[13px] text-ce-ink-3">
+            Watch, tick the keepers, render. <Kbd>J</Kbd>/<Kbd>K</Kbd> to move, <Kbd>X</Kbd> to tick.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {scored && top.length ? (
+            <div role="tablist" aria-label="Which clips" className="inline-flex rounded-md border border-ce-rule p-0.5">
+              {(
+                [
+                  ["top", `Top picks · ${top.length}`],
+                  ["all", `All · ${usable.length}`],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === k}
+                  onClick={() => setView(k)}
+                  className={`rounded-md px-3 py-1 text-[13px] font-medium transition ${
+                    view === k ? "bg-ce-surface-3 text-white" : "text-ce-ink-2 hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <button type="button" onClick={() => onBulkToggle(!allSelected)} className={btn.secondaryS}>
+            {allSelected ? "Clear selection" : "Select all"}
           </button>
+        </div>
+      </div>
+
+      {captionError ? <p className="ce-error ce-error text-[13px] text-ce-ink">{captionError}</p> : null}
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div className="flex min-w-0 flex-col gap-3 pb-[var(--ce-bottom-bar-space)]">
+          <ul className="flex flex-col gap-[var(--ce-density)]">
+            {listed.map((c) => (
+              <ClipRow
+                key={c.id}
+                ref={(el) => {
+                  rowRefs.current[c.id] = el;
+                }}
+                clip={c}
+                active={active?.id === c.id}
+                dim={tooShort.includes(c)}
+                showSpeaker={showSpeaker}
+                onPick={() => pick(c.id)}
+                onToggle={(next) => onToggle(c.id, next)}
+                disabled={disabled}
+              />
+            ))}
+          </ul>
+          <div className="flex flex-col items-start gap-1 px-3">
+            {view === "top" && usable.length > top.length ? (
+              <button type="button" onClick={() => setView("all")} className="text-[13px] text-ce-ink-2 hover:text-white">
+                Show {usable.length - top.length} more clips
+              </button>
+            ) : null}
+            {tooShort.length ? (
+              <button
+                type="button"
+                onClick={() => setShowShort((v) => !v)}
+                aria-expanded={showShort}
+                className="text-[13px] text-ce-ink-3 hover:text-ce-ink-2"
+              >
+                {showShort ? "Hide" : "Show"} {tooShort.length} clip{tooShort.length === 1 ? "" : "s"} under {TOO_SHORT_S}s
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {active ? (
+          <ReviewPane
+            key={active.id}
+            clip={active}
+            preview={preview}
+            style={style}
+            onToggle={(next) => onToggle(active.id, next)}
+            onOpen={() => onOpen(active.id)}
+            onRangeChange={(s, e) => onRangeChange(active.id, s, e)}
+            writing={!!writing[active.id]}
+            disabled={disabled}
+          />
         ) : null}
       </div>
-      <ul className="flex flex-col gap-0.5">
-        {clips.map((c) => (
-          <li key={c.id}>
-            <RailRow
-              clip={c}
-              focused={c.id === focusedId}
-              onFocus={() => onFocus(c.id)}
-              onToggle={(next) => onToggle(c.id, next)}
+    </section>
+  );
+}
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="mx-0.5 rounded border border-ce-rule-strong bg-ce-surface-2 px-1 font-sans text-[11px] text-ce-ink-2">
+      {children}
+    </kbd>
+  );
+}
+
+/** Right-hand pane: watch the clip and read the post before you tick. */
+function ReviewPane({
+  clip,
+  preview,
+  style,
+  onToggle,
+  onOpen,
+  onRangeChange,
+  writing,
+  disabled,
+}: {
+  clip: BoardClip;
+  preview: SourcePreview | null;
+  style: RenderStyle;
+  onToggle: (next: boolean) => void;
+  onOpen: () => void;
+  onRangeChange: (start: number, end: number) => void;
+  writing: boolean;
+  disabled: boolean;
+}) {
+  const effective: RenderStyle =
+    clip.style_locked && clip.caption_style
+      ? {
+          aspect_ratio: (clip.aspect_ratio ?? style.aspect_ratio) as RenderStyle["aspect_ratio"],
+          caption_style: clip.caption_style as unknown as RenderStyle["caption_style"],
+        }
+      : style;
+  const caption = cleanCaption(clip.caption_x ?? "");
+  const busy = clip.render_status === "rendering";
+  const duration = clip.end_seconds - clip.start_seconds;
+
+  return (
+    <aside className="hidden min-w-0 self-start lg:sticky lg:top-6 lg:block">
+      {/* Capped to the viewport: the player is pinned, the details scroll
+          inside (and never hand their scroll to the page). */}
+      <div className="ce-pane flex flex-col rounded-[10px] border border-ce-rule bg-ce-surface p-4">
+        <div className="ce-monitor flex-none">
+        {preview ? (
+          <ClipPreview
+            clipId={clip.id}
+            sourceKind={preview.kind}
+            sourceRef={preview.source_ref}
+            uploadUrl={preview.url}
+            startSeconds={clip.start_seconds}
+            endSeconds={clip.end_seconds}
+            pullQuote={clip.pull_quote}
+            transcriptSegments={clip.transcript_segments}
+            style={effective}
+            onRangeChange={onRangeChange}
+            disabled={disabled}
+          />
+        ) : (
+          <div className="aspect-video ce-pulse rounded-[10px] bg-ce-surface-2" />
+        )}
+        </div>
+
+        <div className="mt-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-[17px] font-semibold leading-snug">{clip.title}</h3>
+            <p className="mt-0.5 font-mono text-[12px] tabular-nums text-ce-ink-3">
+              {formatClock(duration)} long · starts at {formatTime(clip.start_seconds)}
+              {duration > LONG_FOR_X_S ? <span className="text-ce-ink"> · long for X</span> : null}
+            </p>
+          </div>
+          {busy ? null : (
+            <button
+              type="button"
+              onClick={() => onToggle(!clip.selected)}
               disabled={disabled}
-            />
-          </li>
-        ))}
-      </ul>
+              className={btn.secondaryM}
+            >
+              {clip.selected ? "● Added" : "○ Add to render"}
+            </button>
+          )}
+        </div>
+
+        <div className="rounded-[10px] bg-ce-surface-2/60 p-4">
+          {caption ? (
+            <p className="whitespace-pre-line text-[14px] leading-relaxed text-ce-ink">{caption}</p>
+          ) : (
+            <p className="text-[13px] text-ce-ink-2">
+              {writing
+                ? "Writing the caption… about 30 seconds."
+                : "The post caption is written when you add this clip, so you only pay for clips you keep."}
+            </p>
+          )}
+        </div>
+
+        <button type="button" onClick={onOpen} className="self-start text-[13px] text-ce-ink-2 hover:text-white">
+          Edit caption, style, or transcript →
+        </button>
+        </div>
+      </div>
     </aside>
   );
 }
 
-function MobileRail({
-  clips,
-  focusedId,
-  onFocus,
-  onToggle,
-  onBulkToggle,
-  disabled,
-}: {
-  clips: BoardClip[];
-  focusedId: string;
-  onFocus: (id: string) => void;
-  onToggle: (id: string, next: boolean) => void;
-  onBulkToggle: (next: boolean) => void;
-  disabled: boolean;
-}) {
-  const candidates = clips.filter((c) => c.render_status !== "done");
-  const allSelected =
-    candidates.length > 0 && candidates.every((c) => c.selected);
+const LONG_FOR_X_S = 140;
 
-  return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950">
-      <div className="flex items-center justify-between gap-2 border-b border-zinc-900 px-3 py-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
-          {clips.length} clip{clips.length === 1 ? "" : "s"}
-        </span>
-        {candidates.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => onBulkToggle(!allSelected)}
-            disabled={disabled}
-            className="rounded border border-zinc-800 px-2 py-1 text-[10px] font-medium text-zinc-300 hover:border-zinc-600 disabled:opacity-50"
-          >
-            {allSelected ? "Clear all" : "Select all"}
-          </button>
-        ) : null}
-      </div>
-      <div className="flex snap-x snap-mandatory gap-2 overflow-x-auto p-3">
-        {clips.map((c) => {
-          const focused = c.id === focusedId;
-          const isDone = c.render_status === "done";
-          return (
-            <div
-              key={c.id}
-              className={`flex min-w-[220px] max-w-[240px] snap-start flex-col gap-1 rounded-md border p-2 transition ${
-                focused
-                  ? "border-indigo-500 bg-indigo-500/10"
-                  : "border-zinc-800 bg-zinc-950"
-              }`}
-            >
-              <div className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  checked={c.selected}
-                  onChange={(e) => onToggle(c.id, e.target.checked)}
-                  disabled={disabled || isDone}
-                  title={
-                    isDone
-                      ? "Already rendered"
-                      : c.boundary_flag
-                        ? `${flagLabel(c.boundary_flag)} — you can still render it`
-                        : "Include in render"
-                  }
-                  className="mt-1 h-4 w-4 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-                />
-                <button
-                  type="button"
-                  onClick={() => onFocus(c.id)}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <div className="flex items-center gap-1 text-[10px] font-mono text-zinc-500">
-                    <span>{formatTime(c.start_seconds)}</span>
-                    <span>·</span>
-                    <span>{formatDuration(c.end_seconds - c.start_seconds)}</span>
-                    {c.boundary_flag ? <FlagDot flag={c.boundary_flag} /> : null}
-                    <StatusDot status={c.render_status} />
-                  </div>
-                  <div
-                    className={`mt-0.5 line-clamp-2 text-xs ${
-                      focused ? "font-semibold text-white" : "text-zinc-300"
-                    }`}
-                  >
-                    {c.candidate_index}. {c.title}
-                  </div>
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function RailRow({
-  clip,
-  focused,
-  onFocus,
-  onToggle,
-  disabled,
-}: {
-  clip: BoardClip;
-  focused: boolean;
-  onFocus: () => void;
-  onToggle: (next: boolean) => void;
-  disabled: boolean;
-}) {
-  const status = clip.render_status;
+/** One clip in the list. Click to watch it in the pane. */
+const ClipRow = forwardRef<
+  HTMLLIElement,
+  {
+    clip: BoardClip;
+    active: boolean;
+    dim: boolean;
+    showSpeaker: boolean;
+    onPick: () => void;
+    onToggle: (next: boolean) => void;
+    disabled: boolean;
+  }
+>(function ClipRow({ clip, active, dim, showSpeaker, onPick, onToggle, disabled }, ref) {
+  const busy = clip.render_status === "rendering";
+  // Ticked clips are also "pending"; only call it queued while a
+  // render request is actually in flight.
+  const queued = clip.render_status === "pending" && clip.selected && disabled;
+  const st = clipStatus(clip);
+  const noCaption = !(clip.caption_x ?? "").trim();
   const duration = clip.end_seconds - clip.start_seconds;
+  const long = duration > LONG_FOR_X_S;
 
   return (
-    <div
-      className={`group flex items-start gap-3 rounded-lg px-3 py-2.5 transition ${
-        focused
-          ? "bg-zinc-900 ring-1 ring-inset ring-indigo-500/40"
-          : "hover:bg-zinc-900/60"
-      }`}
+    <li
+      ref={ref}
+      className={`group relative flex gap-3 rounded-[10px] px-3 py-3 transition ${
+        active ? "bg-ce-surface-2 ring-1 ring-inset ring-ce-rule-strong" : "hover:bg-ce-surface-2/50"
+      } ${dim ? "opacity-60" : ""}`}
     >
-      <input
-        type="checkbox"
-        checked={clip.selected}
-        onChange={(e) => onToggle(e.target.checked)}
-        disabled={disabled || status === "done"}
-        title={
-          status === "done"
-            ? "Already rendered"
-            : clip.boundary_flag
-              ? `${flagLabel(clip.boundary_flag)} — you can still render it`
-              : "Include in render"
-        }
-        className="mt-1 h-3.5 w-3.5 flex-shrink-0 cursor-pointer accent-indigo-500 disabled:cursor-not-allowed disabled:opacity-30"
-      />
-      <button type="button" onClick={onFocus} className="flex-1 text-left">
-        <div
-          className={`line-clamp-2 text-[13px] leading-snug ${
-            focused ? "font-semibold text-white" : "text-zinc-300"
+      {busy ? (
+        <span className="mt-0.5 h-5 w-5 flex-shrink-0" />
+      ) : (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={clip.selected}
+          aria-label={clip.selected ? `Remove ${clip.title} from render` : `Add ${clip.title} to render`}
+          onClick={() => onToggle(!clip.selected)}
+          disabled={disabled}
+          className={`relative z-10 mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md border-2 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ce-ink ${
+            clip.selected
+              ? "border-ce-ink bg-ce-ink text-ce-bg"
+              : "border-ce-rule-strong text-transparent hover:border-ce-rule-strong"
           }`}
         >
-          <span className="text-zinc-600">{clip.candidate_index}.</span>{" "}
-          {clip.title}
-        </div>
-        <div className="mt-1 flex items-center gap-1.5 text-[10px] font-mono text-zinc-600">
-          <span>{formatTime(clip.start_seconds)}</span>
-          <span>·</span>
-          <span>{formatDuration(duration)}</span>
-          {clip.boundary_flag ? <FlagDot flag={clip.boundary_flag} /> : null}
-          <StatusDot status={status} />
-        </div>
+          <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 6.5l2.5 2.5L10 3" />
+          </svg>
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={onPick}
+        aria-current={active ? "true" : undefined}
+        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-2 focus-visible:after:ring-ce-ink"
+      >
+        <span className="flex items-baseline justify-between gap-3">
+          <span className={`truncate text-[15px] font-medium ${active ? "text-white" : "text-ce-ink"}`}>
+            {clip.title}
+          </span>
+          <span className={`flex-shrink-0 font-mono text-[12px] tabular-nums ${long ? "text-ce-ink" : "text-ce-ink-2"} ${clip.selected ? "" : "ce-unchosen"}`}>
+            {formatClock(duration)}
+          </span>
+        </span>
+        <span className={`mt-1 line-clamp-2 text-[13px] leading-snug text-ce-ink-2`}>
+          {noCaption
+            ? clip.pull_quote
+              ? `“${clip.pull_quote}”`
+              : (clip.transcript_excerpt ?? "")
+            : hookLine(clip)}
+        </span>
+        {clip.selected || (clip.score ?? 0) >= 5 || busy || queued || st || (showSpeaker && clip.speaker_label) ? (
+          <span className={`mt-2 flex flex-wrap items-center gap-2 text-[11px] font-medium ${clip.selected ? "" : "ce-unchosen"}`}>
+            {clip.selected && !busy && !queued ? (
+              <span className="ce-meta text-ce-ink">● Kept</span>
+            ) : null}
+            {(clip.score ?? 0) >= 5 ? (
+              <span className="rounded-[3px] bg-ce-surface-2 px-2 py-0.5 text-ce-ink">Top pick</span>
+            ) : null}
+            {busy || queued ? (
+              <span className="rounded-[3px] bg-ce-surface-2 px-2 py-0.5 text-ce-ink">
+                {busy ? "Rendering…" : "Queued"}
+              </span>
+            ) : st ? (
+              <span
+                className={`rounded-[3px] px-2 py-0.5 ${
+                  st.tone === "bad" ? "bg-ce-surface-2 text-ce-ink" : "bg-ce-surface-2 text-ce-ink"
+                }`}
+              >
+                {st.label}
+              </span>
+            ) : null}
+            {showSpeaker && clip.speaker_label ? (
+              <span className="font-normal text-ce-ink-2">{clip.speaker_label}</span>
+            ) : null}
+          </span>
+        ) : null}
       </button>
+    </li>
+  );
+});
+
+/** Strip guide markup (leading dashes, quote markers) for display. */
+function cleanCaption(s: string): string {
+  return s
+    .split("\n")
+    .map((l) => l.replace(/^\s*[-–—>]\s?/, ""))
+    .join("\n")
+    .trim();
+}
+
+function hookLine(c: BoardClip): string {
+  const fromHooks = c.caption_hooks?.[0];
+  if (fromHooks) return cleanCaption(fromHooks);
+  const first = cleanCaption((c.caption_x ?? "").split(/\n\s*\n/)[0] ?? "");
+  if (first) return first;
+  return c.pull_quote ? `“${c.pull_quote}”` : (c.transcript_excerpt ?? "");
+}
+
+function RenderBar({
+  selectedCount,
+  firstRender,
+  inFlight,
+  error,
+  rendering,
+  style,
+  onStyleChange,
+  onRender,
+  onStop,
+}: {
+  selectedCount: number;
+  firstRender: boolean;
+  inFlight: number;
+  error: string | null;
+  rendering: boolean;
+  style: RenderStyle;
+  onStyleChange: (next: RenderStyle) => void;
+  onRender: () => void;
+  onStop: () => Promise<void>;
+}) {
+  const [styleOpen, setStyleOpen] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
+  // Style popover: anchored to its button; Esc or an outside click closes it.
+  const styleRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!styleOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setStyleOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (styleRef.current && !styleRef.current.contains(e.target as Node)) setStyleOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onDown);
+    };
+  }, [styleOpen]);
+  const [stopping, setStopping] = useState(false);
+  const cs = style.caption_style;
+  const fontName =
+    { anton: "Anton", inter: "Bold", "sans-bold": "Sans Bold", sans: "Sans" }[
+      cs.font
+    ] ?? cs.font;
+  return (
+    // Right-aligned with the content's right edge (page gutter), not
+    // centred on the viewport.
+    <div className="fixed bottom-4 left-4 right-4 z-30 lg:left-auto lg:right-8 lg:w-[min(768px,calc(100vw-232px-64px))]">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-ce-rule-strong bg-ce-surface-2 p-3 pl-4">
+        <div className="min-w-0 text-sm" aria-live="polite">
+          {error ? (
+            <span className="ce-error text-ce-ink">{error}</span>
+          ) : selectedCount > 0 ? (
+            <span className="text-ce-ink-2">
+              <span className="font-semibold text-white">
+                {selectedCount} selected
+              </span>{" "}
+              · about {firstRender ? 4 + selectedCount : Math.max(1, selectedCount)} min
+            </span>
+          ) : confirmStop ? (
+            <span className="text-ce-ink-2">
+              Stop and go back to picking? A clip already mid-render may still finish.
+            </span>
+          ) : (
+            <span className="text-ce-ink-2">
+              Rendering {inFlight} clip{inFlight === 1 ? "" : "s"}. You can keep
+              browsing or leave.
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {selectedCount > 0 ? (
+            <span ref={styleRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setStyleOpen((v) => !v)}
+              aria-expanded={styleOpen}
+              className={btn.secondaryM}
+              title="Change the look for this render"
+            >
+              {style.aspect_ratio} · {fontName}
+              <svg
+                aria-hidden
+                viewBox="0 0 12 12"
+                className="h-3 w-3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+              >
+                <path d={styleOpen ? "m3 7.5 3-3 3 3" : "m3 4.5 3 3 3-3"} />
+              </svg>
+            </button>
+              {styleOpen ? (
+                <div
+                  role="dialog"
+                  aria-label="Style for this render"
+                  className="ce-pop absolute bottom-full right-0 z-40 mb-2 max-h-[calc(100dvh-200px)] w-[min(640px,calc(100vw-32px))] overflow-y-auto overscroll-contain rounded-[10px] border border-ce-rule-strong bg-ce-surface-2 p-4"
+                >
+          <div className="mb-3 flex items-center justify-between">
+            <div>
+              <div className="text-[15px] font-semibold">
+                Style for this render
+              </div>
+              <div className="text-xs text-ce-ink-2">
+                Applies to every selected clip, except clips you styled one by
+                one. Change your default in Settings.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStyleOpen(false)}
+              className={btn.secondaryS}
+            >
+              Done
+            </button>
+          </div>
+          <StylePanel style={style} onChange={onStyleChange} />
+        </div>
+      ) : null}
+            </span>
+          ) : null}
+          {inFlight > 0 && selectedCount === 0 ? (
+            confirmStop ? (
+              <>
+                <button type="button" onClick={() => setConfirmStop(false)} className={btn.secondaryM} disabled={stopping}>
+                  Keep going
+                </button>
+                <button
+                  type="button"
+                  disabled={stopping}
+                  onClick={async () => {
+                    setStopping(true);
+                    await onStop();
+                    setStopping(false);
+                    setConfirmStop(false);
+                  }}
+                  className={btn.secondaryM}
+                >
+                  <span aria-hidden>■</span>
+                  {stopping ? "Stopping…" : "Yes, stop"}
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => setConfirmStop(true)} className={btn.secondaryM}>
+                Stop rendering
+              </button>
+            )
+          ) : null}
+          {selectedCount > 0 ? (
+            <button
+              type="button"
+              onClick={onRender}
+              disabled={rendering}
+              className={btn.primaryM}
+            >
+              {rendering
+                ? "Starting…"
+                : `Render ${selectedCount} clip${selectedCount === 1 ? "" : "s"}`}
+            </button>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }
 
-function StatusDot({ status }: { status: string }) {
-  if (status === "done") {
-    return (
-      <span className="ml-auto flex items-center gap-1 text-emerald-400">
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-        ready
-      </span>
-    );
-  }
-  if (status === "rendering") {
-    return (
-      <span className="ml-auto flex items-center gap-1 text-indigo-300">
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-400" />
-        rendering
-      </span>
-    );
-  }
-  if (status === "failed") {
-    return (
-      <span className="ml-auto flex items-center gap-1 text-red-400">
-        <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
-        failed
-      </span>
-    );
-  }
-  return null;
-}
+type Tab = "caption" | "style" | "transcript";
 
-function MainPane({
+function ClipEditor({
+  episodeTitle,
   clip,
+  index,
+  total,
+  prevId,
+  nextId,
+  onOpen,
   videoUrl,
   preview,
-  style,
-  onStyleChange,
+  batchStyle,
+  onToggle,
   onClipStyleChange,
-  onClipStyleUnlock,
+  onClipStyleReset,
   onCaptionChange,
   onRangeChange,
-  onToggle,
+  onRendered,
   disabled,
 }: {
+  episodeTitle?: string | null;
   clip: BoardClip;
+  index: number;
+  total: number;
+  prevId: string | null;
+  nextId: string | null;
+  onOpen: (id: string | null) => void;
   videoUrl: string | undefined;
-  preview: {
-    kind: "youtube_url" | "upload";
-    source_ref: string;
-    url: string | null;
-  } | null;
-  style: RenderStyle;
-  onStyleChange: (next: RenderStyle) => void;
+  preview: SourcePreview | null;
+  batchStyle: RenderStyle;
+  onToggle: (next: boolean) => void;
   onClipStyleChange: (next: RenderStyle) => void;
-  onClipStyleUnlock: () => void;
+  onClipStyleReset: () => void;
   onCaptionChange: (next: string) => void;
   onRangeChange: (start: number, end: number) => void;
-  onToggle: (next: boolean) => void;
+  onRendered: () => void;
   disabled: boolean;
 }) {
+  const [tab, setTab] = useState<Tab>("caption");
   const rendered = clip.render_status === "done";
+  // A finished clip opens loud (the payoff). Editing switches to the
+  // working layout below: same components, same handlers.
+  const [editing, setEditing] = useState(false);
+  const busy = clip.render_status === "rendering";
   const duration = clip.end_seconds - clip.start_seconds;
-  // Open the style panel by default for first-time users so they
-  // realize it's customizable. Remember the choice per browser.
-  const [styleOpen, setStyleOpen] = useState<boolean>(true);
-
-  // A rendered clip always shows its actual rendered style (that's
-  // the source of truth for what's baked into the MP4). A candidate
-  // shows its per-clip override when style_locked, otherwise the
-  // batch style.
-  const hasClipStyle = !!clip.caption_style;
-  const showClipStyle = rendered || (clip.style_locked && hasClipStyle);
-  const scope: "batch" | "clip" = showClipStyle ? "clip" : "batch";
+  const ownStyle = rendered || (clip.style_locked && !!clip.caption_style);
   const effectiveStyle: RenderStyle =
-    showClipStyle && hasClipStyle
+    ownStyle && clip.caption_style
       ? {
           aspect_ratio:
             (clip.aspect_ratio as RenderStyle["aspect_ratio"]) ??
-            style.aspect_ratio,
+            batchStyle.aspect_ratio,
           caption_style: {
-            ...style.caption_style,
+            ...batchStyle.caption_style,
             ...(clip.caption_style as Partial<RenderStyle["caption_style"]>),
           },
         }
-      : style;
+      : batchStyle;
 
-  function onStyleEdit(next: RenderStyle) {
-    if (scope === "clip") onClipStyleChange(next);
-    else onStyleChange(next);
+  // Remember the starting look/range of a rendered clip so we can say
+  // "Re-render with changes" only when something actually changed.
+  const baseline = useRef(
+    JSON.stringify([effectiveStyle, clip.start_seconds, clip.end_seconds]),
+  );
+  const changed =
+    rendered &&
+    baseline.current !==
+      JSON.stringify([effectiveStyle, clip.start_seconds, clip.end_seconds]);
+
+  const checks = clip.caption_notes?.checks?.length ?? 0;
+  const tabs: Array<{ key: Tab; label: string; badge?: number }> = [
+    { key: "caption", label: "Caption", badge: checks || undefined },
+    { key: "style", label: "Style" },
+    { key: "transcript", label: "Transcript" },
+  ];
+
+  if (rendered && !editing) {
+    return (
+      <LoudClip
+        clip={clip}
+        episodeTitle={episodeTitle ?? null}
+        videoUrl={videoUrl}
+        aspect={effectiveStyle.aspect_ratio}
+        index={index}
+        total={total}
+        prevId={prevId}
+        nextId={nextId}
+        onOpen={onOpen}
+        onEdit={() => setEditing(true)}
+        actions={
+          <ClipActions
+            clip={clip}
+            videoUrl={videoUrl}
+            busy={busy}
+            changed={changed}
+            onToggle={onToggle}
+            onRendered={onRendered}
+            disabled={disabled}
+          />
+        }
+      />
+    );
   }
 
-  function onScopeChange(next: "batch" | "clip") {
-    if (next === scope) return;
-    if (next === "clip") onClipStyleChange(style);
-    else onClipStyleUnlock();
-  }
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem("clipengine.styleOpen");
-      if (stored === "false") setStyleOpen(false);
-    } catch {
-      /* private mode etc. */
-    }
-  }, []);
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        "clipengine.styleOpen",
-        styleOpen ? "true" : "false",
-      );
-    } catch {
-      /* private mode etc. */
-    }
-  }, [styleOpen]);
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => onOpen(null)}
+          className={btn.secondaryS}
+        >
+          ← All clips
+        </button>
+        <div className="flex items-center gap-2">
+          <span className="text-[13px] text-ce-ink-3">
+            Clip {index + 1} of {total}
+          </span>
+          <button
+            type="button"
+            onClick={() => prevId && onOpen(prevId)}
+            disabled={!prevId}
+            className={btn.secondaryS}
+            aria-label="Previous clip"
+          >
+            ↑ Prev
+          </button>
+          <button
+            type="button"
+            onClick={() => nextId && onOpen(nextId)}
+            disabled={!nextId}
+            className={btn.secondaryS}
+            aria-label="Next clip"
+          >
+            ↓ Next
+          </button>
+        </div>
+      </div>
 
-  const header = (
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div className="min-w-0 flex-1">
-        <h2 className="text-lg font-semibold leading-tight text-white">
-          <span className="text-zinc-500">{clip.candidate_index}.</span>{" "}
+      <div>
+        <h2 className="text-balance text-xl font-semibold leading-snug sm:text-2xl">
           {clip.title}
         </h2>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-500">
-          <span className="font-mono">
-            {formatTime(clip.start_seconds)}–{formatTime(clip.end_seconds)}
-          </span>
-          <span aria-hidden>·</span>
-          <span>{formatDuration(duration)}</span>
-          {clip.aspect_ratio ? (
-            <>
-              <span aria-hidden>·</span>
-              <span>{clip.aspect_ratio}</span>
-            </>
-          ) : null}
-          {clip.speaker_label ? (
-            <>
-              <span aria-hidden>·</span>
-              <span>{clip.speaker_label}</span>
-            </>
-          ) : null}
+        <div className="mt-1 text-[13px] text-ce-ink-3">
+          {formatTime(clip.start_seconds)}–{formatTime(clip.end_seconds)} ·{" "}
+          {formatDuration(duration)}
+          {clip.speaker_label ? ` · ${clip.speaker_label}` : ""}
         </div>
-        {clip.boundary_flag && !rendered ? (
-          <p className="mt-2 rounded-md border border-amber-700/60 bg-amber-950/40 px-2.5 py-1.5 text-xs text-amber-200">
-            {flagLabel(clip.boundary_flag)}. The end may have been set by
-            the length cap rather than the thought ending. Watch the end
-            and trim if it cuts off — or render it as is.
-          </p>
-        ) : null}
       </div>
-      {rendered ? (
-        <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
-          <PushToTypefullyButton
-            clipId={clip.id}
-            captionText={clip.caption_x ?? ""}
-            shareUrl={
-              typeof window !== "undefined"
-                ? `${window.location.origin}/clip/${clip.id}`
-                : `/clip/${clip.id}`
-            }
-          />
-          <ShareButton clipId={clip.id} />
-          <DownloadButton videoUrl={videoUrl} filename={buildFilename(clip)} />
-        </div>
-      ) : (
-        <IncludeToggle
-          selected={clip.selected}
-          onToggle={onToggle}
-          disabled={disabled}
-        />
-      )}
-    </header>
-  );
 
-  const failureBox =
-    clip.render_status === "failed" ? (
-      <FailureBox clipId={clip.id} errorMessage={clip.error_message} />
-    ) : null;
-
-  // Rendered layout: rendered video (or live editor preview) on
-  // the LEFT, style + caption + fidelity on the RIGHT. Fully
-  // editable — change fonts, colors, position, aspect, whatever,
-  // preview it in real time on the source, then hit "Re-render
-  // with changes" to bake a new MP4.
-  if (rendered) {
-    return (
-      <div className="flex flex-col gap-4">
-        {header}
-        <div className="grid gap-6 lg:grid-cols-[minmax(320px,440px)_1fr]">
-          <div className="lg:sticky lg:top-4 lg:self-start">
+      <div className="grid gap-8 lg:grid-cols-[minmax(320px,440px)_1fr] lg:gap-10">
+        <div className="flex flex-col gap-4 lg:sticky lg:top-6 lg:self-start">
+          {rendered ? (
             <RenderedLeftPane
               videoUrl={videoUrl}
               preview={preview}
@@ -739,48 +1296,7 @@ function MainPane({
               onRangeChange={onRangeChange}
               disabled={disabled}
             />
-          </div>
-          <div className="flex min-h-0 flex-col gap-3">
-            <StyleStrip
-              style={effectiveStyle}
-              onStyleChange={onStyleEdit}
-              disabled={disabled}
-              open={styleOpen}
-              onOpenChange={setStyleOpen}
-              scope={scope}
-              onScopeChange={onScopeChange}
-            />
-            <RerenderStrip clipId={clip.id} />
-            <CaptionEditor
-              clipId={clip.id}
-              initial={clip.caption_x ?? ""}
-              hooks={clip.caption_hooks}
-              notes={clip.caption_notes}
-              onChange={onCaptionChange}
-              pullQuote={clip.pull_quote}
-              rows={12}
-            />
-            <FidelityPanel
-              pullQuote={clip.pull_quote}
-              rawTranscript={clip.transcript_raw}
-            />
-          </div>
-        </div>
-        {failureBox}
-      </div>
-    );
-  }
-
-  // Candidate layout: editor mode. Video preview + timeline + trim
-  // sit sticky on the LEFT so they stay visible while you tweak
-  // style / caption / fidelity on the RIGHT column. On mobile, they
-  // stack (video on top, everything else below).
-  return (
-    <div className="flex flex-col gap-8">
-      {header}
-      <div className="grid gap-8 lg:grid-cols-[minmax(360px,540px)_1fr] lg:gap-12">
-        <div className="lg:sticky lg:top-6 lg:self-start">
-          {preview ? (
+          ) : preview ? (
             <ClipPreview
               clipId={clip.id}
               sourceKind={preview.kind}
@@ -803,209 +1319,411 @@ function MainPane({
               disabled={disabled}
             />
           )}
-        </div>
-        <div className="flex min-h-0 flex-col gap-8">
-          <StyleStrip
-            style={effectiveStyle}
-            onStyleChange={onStyleEdit}
+
+          {clip.boundary_flag && !rendered ? (
+            <p className="rounded-[10px] border border-ce-rule-strong bg-ce-surface-2 px-3 py-2.5 text-[13px] text-ce-ink">
+              <span className="font-semibold">Check the ending.</span> This clip
+              hit the {MAX_CLIP_SECONDS / 60}-minute cap, so the end may cut off
+              mid-thought. Trim it, or render it as is.
+            </p>
+          ) : null}
+
+          <ClipActions
+            clip={clip}
+            videoUrl={videoUrl}
+            busy={busy}
+            changed={changed}
+            onToggle={onToggle}
+            onRendered={onRendered}
             disabled={disabled}
-            open={styleOpen}
-            onOpenChange={setStyleOpen}
-            scope={scope}
-            onScopeChange={onScopeChange}
           />
-          <CaptionEditor
-            clipId={clip.id}
-            initial={clip.caption_x ?? ""}
-            hooks={clip.caption_hooks}
-            notes={clip.caption_notes}
-            onChange={onCaptionChange}
-            pullQuote={clip.pull_quote}
-          />
-          <FidelityPanel
-            pullQuote={clip.pull_quote}
-            rawTranscript={clip.transcript_raw}
-          />
+          {clip.render_status === "failed" ? (
+            <FailureBox clipId={clip.id} errorMessage={clip.error_message} />
+          ) : null}
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-4">
+          <div
+            role="tablist"
+            aria-label="Clip details"
+            className="flex gap-6 border-b border-ce-rule"
+          >
+            {tabs.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.key}
+                onClick={() => setTab(t.key)}
+                className={`-mb-px flex items-center gap-1.5 border-b-2 pb-2.5 text-sm font-medium transition ${
+                  tab === t.key
+                    ? "border-ce-ink text-ce-ink"
+                    : "border-transparent text-ce-ink-2 hover:text-ce-ink"
+                }`}
+              >
+                {t.label}
+                {t.badge ? (
+                  <span className="font-mono text-[12px] tabular-nums text-ce-ink-3">
+                    {t.badge}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+
+          {tab === "caption" ? (
+            <CaptionEditor
+              clipId={clip.id}
+              initial={clip.caption_x ?? ""}
+              hooks={clip.caption_hooks ?? null}
+              notes={clip.caption_notes ?? null}
+              onChange={onCaptionChange}
+              pullQuote={clip.pull_quote}
+              rows={14}
+            />
+          ) : tab === "style" ? (
+            <div className="flex flex-col gap-4">
+              <p className="text-[13px] text-ce-ink-2">
+                {rendered
+                  ? "Change the look, preview it on the left, then press Re-render with changes."
+                  : clip.style_locked
+                    ? "This clip has its own look. Other clips keep the render style."
+                    : "This clip uses the render style. Changing anything here gives it its own look."}
+                {clip.style_locked && !rendered ? (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      onClick={onClipStyleReset}
+                      className="text-ce-ink underline-offset-2 hover:underline"
+                    >
+                      Use the render style again
+                    </button>
+                  </>
+                ) : null}
+              </p>
+              <StylePanel
+                style={effectiveStyle}
+                onChange={onClipStyleChange}
+                disabled={disabled}
+              />
+            </div>
+          ) : (
+            <TranscriptTab
+              pullQuote={clip.pull_quote}
+              rawTranscript={clip.transcript_raw}
+            />
+          )}
         </div>
       </div>
-      {failureBox}
     </div>
   );
 }
 
-function MetaChip({ label, mono }: { label: string; mono?: boolean }) {
-  return (
-    <span
-      className={`rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-400 ${
-        mono ? "font-mono" : ""
-      }`}
-    >
-      {label}
-    </span>
-  );
+function ratioNum(aspect: string): number {
+  const [w, h] = aspect.split(":").map(Number);
+  return w > 0 && h > 0 ? w / h : 9 / 16;
 }
 
-function flagLabel(flag: string): string {
-  if (flag === "hit_max_duration") {
-    return `Flagged: hit the ${MAX_CLIP_SECONDS / 60}-min max — no clear end found`;
-  }
-  return `Flagged: ${flag}`;
-}
+/** Mark draws once per clip per page view (no storage). */
+const drawnMarks = new Set<string>();
 
-function FlagDot({ flag }: { flag: string }) {
-  return (
-    <span
-      title={flagLabel(flag)}
-      className="rounded bg-amber-500/20 px-1 text-[9px] font-semibold uppercase tracking-wide text-amber-300"
-    >
-      flag
-    </span>
-  );
-}
-
-function IncludeToggle({
-  selected,
-  onToggle,
-  disabled,
+/**
+ * The loud register: a finished clip, ready to post. Footage fills the
+ * screen (darkened only, kept sharp), display type, the mark draws in.
+ */
+function LoudClip({
+  clip,
+  episodeTitle,
+  videoUrl,
+  aspect,
+  index,
+  total,
+  prevId,
+  nextId,
+  onOpen,
+  onEdit,
+  actions,
 }: {
-  selected: boolean;
-  onToggle: (next: boolean) => void;
-  disabled: boolean;
+  clip: BoardClip;
+  episodeTitle: string | null;
+  videoUrl: string | undefined;
+  aspect: string;
+  index: number;
+  total: number;
+  prevId: string | null;
+  nextId: string | null;
+  onOpen: (id: string | null) => void;
+  onEdit: () => void;
+  actions: React.ReactNode;
 }) {
+  const [draw] = useState(() => !drawnMarks.has(clip.id));
+  // Load one copy first: the player. The darkened background reuses the
+  // same (now cached) file once the player has a frame, instead of two
+  // full downloads racing and showing nothing.
+  const playerRef = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const v = playerRef.current?.querySelector("video");
+    if (!v) return;
+    if (v.readyState >= 2) {
+      setReady(true);
+      return;
+    }
+    const on = () => setReady(true);
+    v.addEventListener("loadeddata", on);
+    return () => v.removeEventListener("loadeddata", on);
+  }, [videoUrl]);
+  useEffect(() => {
+    drawnMarks.add(clip.id);
+  }, [clip.id]);
+  const duration = clip.end_seconds - clip.start_seconds;
+  const ratio = ratioOf(aspect);
+
   return (
-    <button
-      type="button"
-      onClick={() => onToggle(!selected)}
-      disabled={disabled}
-      className={`flex flex-shrink-0 items-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition disabled:opacity-50 ${
-        selected
-          ? "bg-indigo-500 text-white hover:bg-indigo-400"
-          : "border border-zinc-700 text-zinc-200 hover:border-zinc-500"
-      }`}
-    >
-      <span
-        className={`flex h-4 w-4 items-center justify-center rounded-sm border ${
-          selected
-            ? "border-white/70 bg-white/20"
-            : "border-zinc-600"
-        }`}
-      >
-        {selected ? (
-          <svg viewBox="0 0 12 12" className="h-3 w-3 text-white">
-            <path
-              d="M2 6.5l2.5 2.5L10 3"
-              stroke="currentColor"
-              strokeWidth="2"
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+    <div data-register="loud" className="relative">
+      {/* Background: the clip itself, darkened. */}
+      <div aria-hidden className="pointer-events-none fixed inset-y-0 left-0 right-0 -z-10 overflow-hidden lg:left-[232px]">
+        {videoUrl && ready ? (
+          <video src={`${videoUrl}#t=1`} muted playsInline preload="metadata" className="h-full w-full object-cover" />
         ) : null}
-      </span>
-      {selected ? "Selected for render" : "Add to render"}
-    </button>
-  );
-}
+        <div className="absolute inset-0 bg-black/55" />
+      </div>
 
-function StyleStrip({
-  style,
-  onStyleChange,
-  disabled,
-  open,
-  onOpenChange,
-  scope,
-  onScopeChange,
-}: {
-  style: RenderStyle;
-  onStyleChange: (next: RenderStyle) => void;
-  disabled: boolean;
-  open: boolean;
-  onOpenChange: (next: boolean) => void;
-  scope: "batch" | "clip";
-  onScopeChange: (next: "batch" | "clip") => void;
-}) {
-  const cs = style.caption_style;
-  const summary = `${style.aspect_ratio} · ${cs.font} · ${cs.size_px}px · ${cs.position}`;
-
-  return (
-    <section>
-      <button
-        type="button"
-        onClick={() => onOpenChange(!open)}
-        className="flex w-full items-center justify-between gap-4 py-2 text-left"
-      >
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
-            Style
-          </div>
-          <div className="mt-0.5 truncate text-sm text-zinc-200">{summary}</div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button type="button" onClick={() => onOpen(null)} className={btn.secondaryS}>
+          ← All clips
+        </button>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[12px] tabular-nums text-ce-ink-2">
+            {index + 1} / {total}
+          </span>
+          <button type="button" onClick={() => prevId && onOpen(prevId)} disabled={!prevId} className={btn.secondaryS} aria-label="Previous clip">
+            ↑ Prev
+          </button>
+          <button type="button" onClick={() => nextId && onOpen(nextId)} disabled={!nextId} className={btn.secondaryS} aria-label="Next clip">
+            ↓ Next
+          </button>
         </div>
-        <span className="text-xs text-zinc-500 hover:text-zinc-300">
-          {open ? "Hide" : "Edit"}
-        </span>
-      </button>
-      {open ? (
-        <>
-          <div className="flex flex-wrap items-center gap-3 pt-2 text-xs">
-            <span className="text-zinc-500">Apply to</span>
-            <div className="inline-flex rounded-md border border-zinc-800 bg-black p-0.5">
-              <ScopeChip
-                active={scope === "batch"}
-                onClick={() => onScopeChange("batch")}
-              >
-                All selected
-              </ScopeChip>
-              <ScopeChip
-                active={scope === "clip"}
-                onClick={() => onScopeChange("clip")}
-              >
-                Just this clip
-              </ScopeChip>
+      </div>
+
+      <div className="ce-loud-grid mt-8">
+        <div className="ce-loud-copy flex min-w-0 flex-col gap-5">
+          <div className="ce-meta text-ce-ink">
+            ■ Ready · <span className="tabular-nums">{formatClock(duration)}</span> · {aspect}
+          </div>
+          <h2 className="ce-display ce-title line-clamp-3 text-ce-ink">{clip.title}</h2>
+          {episodeTitle ? <p className="text-[14px] text-ce-ink-2">{episodeTitle}</p> : null}
+          <div className="flex flex-col gap-3">
+            {actions}
+            <button type="button" onClick={onEdit} className={`${btn.secondaryM} self-start`}>
+              Edit trim, caption, style
+            </button>
+          </div>
+        </div>
+
+        <div
+          ref={playerRef}
+          className="ce-loud-player relative mx-auto"
+          // True shape, as tall as min(80dvh, 760px) allows without
+          // overflowing its column (a 16:9 render gets a wider, shorter box).
+          style={{ aspectRatio: ratio, ["--ce-ratio" as string]: ratioNum(aspect) }}
+        >
+          {videoUrl ? (
+            <>
+              <VideoPlayer src={videoUrl} />
+              {!ready ? (
+                // Honest loading state instead of a black 0:00 player.
+                <div className="ce-pulse pointer-events-none absolute inset-0 flex items-center justify-center rounded-[3px] bg-ce-surface-2 font-mono text-[12px] text-ce-ink-2">
+                  Loading clip…
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div className="flex h-full items-center justify-center rounded-[3px] bg-ce-surface-2 text-xs text-ce-ink-2">
+              Preview unavailable. Reload the page.
             </div>
-            {scope === "clip" ? (
-              <span className="text-zinc-500">
-                Locked for this clip.
-              </span>
-            ) : null}
-          </div>
-          <div className="pt-3">
-            <StylePanel style={style} onChange={onStyleChange} disabled={disabled} />
-          </div>
-        </>
-      ) : null}
-    </section>
+          )}
+          <PencilMark className={`absolute -inset-5 h-[calc(100%+40px)] w-[calc(100%+40px)] text-ce-ink ${draw ? "" : "ce-mark-static"}`} />
+        </div>
+      </div>
+    </div>
   );
 }
 
-function ScopeChip({
-  active,
-  onClick,
-  children,
+function ClipActions({
+  clip,
+  videoUrl,
+  busy,
+  changed,
+  onToggle,
+  onRendered,
+  disabled,
 }: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
+  clip: BoardClip;
+  videoUrl: string | undefined;
+  busy: boolean;
+  changed: boolean;
+  onToggle: (next: boolean) => void;
+  onRendered: () => void;
+  disabled: boolean;
 }) {
+  const [rerendering, setRerendering] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function rerender() {
+    setErr(null);
+    setRerendering(true);
+    const res = await retryRenderClip(clip.id);
+    setRerendering(false);
+    if (!res.ok) {
+      setErr(res.error ?? "The render didn't start. Try again.");
+      return;
+    }
+    onRendered();
+  }
+
+  if (busy) {
+    return (
+      <div className="flex items-center gap-2 rounded-[10px] bg-ce-surface-2 px-3 py-2.5 text-[13px] text-ce-ink ring-1 ring-inset ring-ce-rule-strong">
+        <span className="h-3.5 w-3.5 animate-spin rounded-[3px] border-2 border-ce-rule-strong border-t-ce-rule-strong motion-reduce:animate-none" />
+        Rendering. About 2 minutes. You can open other clips meanwhile.
+      </div>
+    );
+  }
+
+  if (clip.render_status !== "done") {
+    return (
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={() => onToggle(!clip.selected)}
+          disabled={disabled}
+          className={clip.selected ? btn.secondaryM : btn.primaryM}
+        >
+          {clip.selected ? "✓ Selected for render" : "Select for render"}
+        </button>
+        <p className="text-xs text-ce-ink-3">
+          {clip.selected
+            ? "Go back to All clips and press Render when you've picked the rest."
+            : "Selected clips render together from the All clips view."}
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`rounded px-2 py-1 text-xs font-medium transition ${
-        active
-          ? "bg-indigo-500 text-white"
-          : "text-zinc-300 hover:text-white"
-      }`}
-    >
-      {children}
-    </button>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {changed ? (
+          <button
+            type="button"
+            onClick={rerender}
+            disabled={rerendering}
+            className={btn.secondaryM}
+          >
+            {rerendering ? "Starting…" : "Re-render with changes"}
+          </button>
+        ) : (
+          <DownloadButton
+            clipId={clip.id}
+            videoUrl={videoUrl}
+            filename={buildFilename(clip)}
+          />
+        )}
+        <PushToTypefullyButton
+          clipId={clip.id}
+          captionText={clip.caption_x ?? ""}
+          shareUrl={
+            typeof window !== "undefined"
+              ? `${window.location.origin}/clip/${clip.id}`
+              : `/clip/${clip.id}`
+          }
+        />
+        <ShareButton clipId={clip.id} />
+      </div>
+      {changed ? (
+        <p className="text-xs text-ce-ink-3">
+          You changed the look or the trim. The downloadable file updates after
+          the re-render.
+        </p>
+      ) : (
+        <button
+          type="button"
+          onClick={rerender}
+          disabled={rerendering}
+          className="self-start text-xs text-ce-ink-3 underline-offset-2 hover:text-ce-ink-2 hover:underline"
+        >
+          {rerendering ? "Starting…" : "Render again"}
+        </button>
+      )}
+      {err ? <p className="ce-error text-xs text-ce-ink">{err}</p> : null}
+    </div>
   );
+}
+
+function TranscriptTab({
+  pullQuote,
+  rawTranscript,
+}: {
+  pullQuote: string | null;
+  rawTranscript: string | null;
+}) {
+  if (!rawTranscript) {
+    return (
+      <p className="text-sm text-ce-ink-3">
+        No transcript is stored for this clip.
+      </p>
+    );
+  }
+  const pq = (pullQuote || "").trim();
+  const matched = pq
+    ? normalizeForMatch(rawTranscript).includes(
+        normalizeForMatch(pq).slice(0, 80),
+      )
+    : true;
+  return (
+    <div className="flex flex-col gap-3">
+      <p
+        className={`text-[13px] ${matched ? "text-ce-ink-3" : "text-ce-ink"}`}
+      >
+        {matched
+          ? "What's said in this clip, from the transcript. The key line is highlighted."
+          : "The key line isn't in this clip's transcript. Check the caption's quotes before posting."}
+      </p>
+      <p className="whitespace-pre-wrap rounded-[10px] border border-ce-rule bg-ce-surface p-4 text-[15px] leading-relaxed text-ce-ink-2">
+        {highlight(rawTranscript, pq)}
+      </p>
+    </div>
+  );
+}
+
+function highlight(text: string, quote: string): React.ReactNode {
+  if (!quote) return text;
+  const at = text.toLowerCase().indexOf(quote.toLowerCase().slice(0, 60));
+  if (at < 0) return text;
+  const end = Math.min(text.length, at + quote.length);
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark className="rounded bg-ce-surface-2 px-0.5 text-white">
+        {text.slice(at, end)}
+      </mark>
+      {text.slice(end)}
+    </>
+  );
+}
+
+function formatClock(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 function VideoPane({ videoUrl }: { videoUrl: string | undefined }) {
   if (!videoUrl) {
     return (
-      <div className="flex aspect-video items-center justify-center rounded-lg border border-zinc-800 bg-black text-xs text-zinc-500">
+      <div className="flex aspect-video items-center justify-center rounded-md border border-ce-rule bg-black text-xs text-ce-ink-3">
         Preview unavailable — reload the page.
       </div>
     );
@@ -1097,12 +1815,12 @@ function CaptionEditor({
   }
 
   return (
-    <section className="rounded-md border border-zinc-800/70 bg-zinc-950/50">
+    <section className="rounded-md border border-ce-rule/70 bg-ce-surface/50">
       <div className="flex items-center justify-between px-3 py-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-ce-ink-3">
           Caption
         </span>
-        <span className="text-[11px] text-zinc-600">
+        <span className="text-[11px] text-ce-ink-3">
           {regenerating
             ? "Regenerating…"
             : status === "saving"
@@ -1122,35 +1840,40 @@ function CaptionEditor({
         }}
         rows={rows}
         disabled={regenerating}
-        className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed text-zinc-200 placeholder:text-zinc-600 focus:outline-none disabled:opacity-60"
+        className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed text-ce-ink placeholder:text-ce-ink-3 focus:outline-none disabled:opacity-60"
         placeholder="Caption goes here…"
       />
       {pullQuote ? (
-        <div className="border-t border-zinc-900 px-3 py-2 text-[11px] italic text-zinc-500">
+        <div className="border-t border-ce-rule px-3 py-2 text-[11px] italic text-ce-ink-3">
           Key line: &ldquo;{pullQuote}&rdquo;
         </div>
       ) : null}
       {hooks.length > 1 ? (
-        <div className="border-t border-zinc-900 px-3 py-2">
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+        <div className="border-t border-ce-rule px-3 py-2">
+          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ce-ink-3">
             Hook options
           </div>
           <ul className="flex flex-col gap-1.5">
             {hooks.map((h, i) => {
               const inUse = value.trimStart().startsWith(h.trim());
               return (
-                <li key={i} className="flex items-start gap-2 text-xs text-zinc-300">
+                <li
+                  key={i}
+                  className="flex items-start gap-2 text-xs text-ce-ink-2"
+                >
                   <span className="min-w-0 flex-1 leading-relaxed">
                     {h}
                     {i === 0 ? (
-                      <span className="ml-1.5 text-[10px] text-zinc-500">recommended</span>
+                      <span className="ml-1.5 text-[10px] text-ce-ink-3">
+                        recommended
+                      </span>
                     ) : null}
                   </span>
                   <button
                     type="button"
                     onClick={() => applyHook(h)}
                     disabled={inUse || regenerating}
-                    className="flex-shrink-0 rounded border border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-zinc-600 disabled:opacity-40"
+                    className="flex-shrink-0 rounded border border-ce-rule px-2 py-0.5 text-[11px] text-ce-ink-2 hover:border-ce-rule-strong disabled:opacity-40"
                   >
                     {inUse ? "In use" : "Use"}
                   </button>
@@ -1161,14 +1884,15 @@ function CaptionEditor({
         </div>
       ) : null}
       {notes?.checks?.length || notes?.sources?.length ? (
-        <div className="border-t border-zinc-900 bg-amber-950/10 px-3 py-2">
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-amber-500/80">
+        // Proof card: fact-check notes on paper.
+        <div className="border-t border-ce-paper-rule bg-ce-paper px-4 py-3 text-ce-paper-ink">
+          <div className="ce-meta mb-2 text-ce-paper-ink-2">
             Check before posting
           </div>
           {notes?.checks?.length ? (
-            <ul className="flex list-disc flex-col gap-1 pl-4 text-xs leading-relaxed text-zinc-300">
+            <ul className="flex flex-col gap-1.5 text-[13px] leading-relaxed">
               {notes.checks.map((c, i) => (
-                <li key={i}>{c}</li>
+                <li key={i} className="border-l border-ce-paper-rule pl-2.5 underline decoration-dotted decoration-ce-paper-ink-2 underline-offset-4">{c}</li>
               ))}
             </ul>
           ) : null}
@@ -1180,7 +1904,7 @@ function CaptionEditor({
                   href={u}
                   target="_blank"
                   rel="noreferrer"
-                  className="truncate text-[11px] text-indigo-400 hover:text-indigo-300"
+                  className="truncate font-mono text-[11px] text-ce-paper-ink-2 hover:text-ce-paper-ink"
                 >
                   {u}
                 </a>
@@ -1190,17 +1914,17 @@ function CaptionEditor({
         </div>
       ) : null}
       {regenError ? (
-        <div className="border-t border-red-900/60 bg-red-950/20 px-3 py-2 text-[11px] text-red-300">
+        <div className="ce-error border-t border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-[11px] text-ce-ink">
           {regenError}
         </div>
       ) : null}
-      <div className="flex items-center justify-between border-t border-zinc-800 px-3 py-2">
+      <div className="flex items-center justify-between border-t border-ce-rule px-3 py-2">
         <button
           type="button"
           onClick={onRegenerate}
           disabled={regenerating}
           title="Rewrite the caption with the caption guide (researches context; ~30-90s)"
-          className="flex items-center gap-1.5 rounded border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-600 disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded border border-ce-rule px-2.5 py-1 text-xs text-ce-ink-2 hover:border-ce-rule-strong disabled:opacity-50"
         >
           <svg
             aria-hidden
@@ -1221,7 +1945,7 @@ function CaptionEditor({
         <button
           type="button"
           onClick={onCopy}
-          className="rounded border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-500"
+          className="rounded border border-ce-rule-strong px-2.5 py-1 text-xs text-ce-ink hover:border-ce-rule-strong"
         >
           {copied ? "Copied ✓" : "Copy caption"}
         </button>
@@ -1247,50 +1971,55 @@ function ShareButton({ clipId }: { clipId: string }) {
       type="button"
       onClick={onClick}
       title="Copy public share link"
-      className="rounded border border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+      className={btn.secondaryM}
     >
-      {copied ? "Link copied ✓" : "Share link"}
+      {copied ? "Link copied ✓" : "Copy link"}
     </button>
   );
 }
 
 function DownloadButton({
+  clipId,
   videoUrl,
   filename,
 }: {
+  clipId: string;
   videoUrl: string | undefined;
   filename: string;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  const [dlError, setDlError] = useState<string | null>(null);
 
   async function onClick() {
     if (!videoUrl) return;
-    setBusy(true);
+    setState("busy");
+    setDlError(null);
     try {
-      const res = await fetch(videoUrl);
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(objUrl), 5_000);
-    } finally {
-      setBusy(false);
+      await downloadClip(clipId, videoUrl, filename);
+      setState("done");
+      markClipDownloaded(clipId).catch(() => {});
+    } catch (e) {
+      setState("idle");
+      setDlError(e instanceof Error ? e.message : "Download failed.");
     }
   }
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={busy || !videoUrl}
-      className="rounded-md bg-indigo-500 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-400 disabled:opacity-60"
-    >
-      {busy ? "Downloading…" : "Download MP4"}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={state === "busy" || !videoUrl}
+        className={btn.primaryM}
+      >
+        {state === "busy"
+          ? "Downloading…"
+          : state === "done"
+            ? "Downloaded ✓"
+            : "Download MP4"}
+      </button>
+      {dlError ? <span className="ce-error text-[12px]">{dlError}</span> : null}
+    </>
   );
 }
 
@@ -1300,56 +2029,6 @@ function normalizeForMatch(s: string): string {
     .replace(/[^\w\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function FidelityPanel({
-  pullQuote,
-  rawTranscript,
-}: {
-  pullQuote: string | null;
-  rawTranscript: string | null;
-}) {
-  const [open, setOpen] = useState(false);
-  if (!rawTranscript) return null;
-
-  const pq = (pullQuote || "").trim();
-  const rawN = normalizeForMatch(rawTranscript);
-  const pqN = normalizeForMatch(pq).slice(0, 80);
-  const matched = pq ? (pqN ? rawN.includes(pqN) : true) : true;
-
-  return (
-    <div
-      className={`rounded-md border text-xs ${
-        matched
-          ? "border-zinc-800 bg-zinc-950"
-          : "border-amber-800/70 bg-amber-950/20"
-      }`}
-    >
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
-      >
-        <span
-          className={
-            matched ? "text-zinc-400" : "font-medium text-amber-300"
-          }
-        >
-          {matched
-            ? "Actual transcript matches caption"
-            : "⚠ Caption may not match audio — verify below"}
-        </span>
-        <span className="text-zinc-500">
-          {open ? "Hide" : "Show"} raw transcript
-        </span>
-      </button>
-      {open ? (
-        <div className="border-t border-zinc-800 px-3 py-3">
-          <p className="whitespace-pre-wrap text-zinc-300">{rawTranscript}</p>
-        </div>
-      ) : null}
-    </div>
-  );
 }
 
 function RenderedLeftPane({
@@ -1392,7 +2071,7 @@ function RenderedLeftPane({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="inline-flex self-start rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+      <div className="inline-flex self-start rounded-md border border-ce-rule bg-ce-surface p-0.5">
         <ViewChip active={mode === "render"} onClick={() => setMode("render")}>
           Current render
         </ViewChip>
@@ -1420,7 +2099,7 @@ function RenderedLeftPane({
           disabled={disabled}
         />
       ) : (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-6 text-center text-sm text-zinc-500">
+        <div className="rounded-md border border-ce-rule bg-ce-surface p-6 text-center text-sm text-ce-ink-3">
           Loading source preview…
         </div>
       )}
@@ -1442,50 +2121,11 @@ function ViewChip({
       type="button"
       onClick={onClick}
       className={`rounded px-3 py-1 text-xs font-medium transition ${
-        active
-          ? "bg-indigo-500 text-white"
-          : "text-zinc-400 hover:text-white"
+        active ? "bg-ce-ink text-ce-bg" : "text-ce-ink-2 hover:text-white"
       }`}
     >
       {children}
     </button>
-  );
-}
-
-function RerenderStrip({ clipId }: { clipId: string }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function onClick() {
-    setError(null);
-    setBusy(true);
-    const res = await retryRenderClip(clipId);
-    setBusy(false);
-    if (!res.ok) {
-      setError(res.error ?? "Re-render failed.");
-      return;
-    }
-    router.refresh();
-  }
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs">
-      <div className="text-indigo-100">
-        Tweaked something? Bake a fresh MP4 with the current style.
-      </div>
-      <div className="flex items-center gap-2">
-        {error ? <span className="text-red-300">{error}</span> : null}
-        <button
-          type="button"
-          onClick={onClick}
-          disabled={busy}
-          className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
-        >
-          {busy ? "Kicking render…" : "Re-render with changes"}
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -1513,25 +2153,27 @@ function FailureBox({
   }
 
   return (
-    <div className="rounded-md border border-red-900/60 bg-red-950/20 p-3 text-xs">
+    <div className="rounded-md border border-ce-rule-strong bg-ce-surface-2 p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-red-300">This clip failed to render</span>
+        <span className="font-medium text-ce-ink">
+          This clip failed to render
+        </span>
         <button
           type="button"
           onClick={onRetry}
           disabled={busy}
-          className="rounded bg-red-500/20 px-2.5 py-1 text-red-200 hover:bg-red-500/30 disabled:opacity-50"
+          className="rounded bg-ce-surface-2 px-2.5 py-1 text-ce-ink hover:bg-ce-surface-2 disabled:opacity-50"
         >
           {busy ? "Retrying…" : "Retry render"}
         </button>
       </div>
-      {note ? <div className="mt-2 text-red-200">{note}</div> : null}
+      {note ? <div className="mt-2 text-ce-ink">{note}</div> : null}
       {errorMessage ? (
         <details className="mt-3">
-          <summary className="cursor-pointer text-red-300">
+          <summary className="cursor-pointer text-ce-ink">
             Show last error
           </summary>
-          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-red-200/90">
+          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] text-ce-ink">
             {errorMessage}
           </pre>
         </details>

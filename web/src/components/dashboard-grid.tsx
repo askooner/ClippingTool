@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { deleteProject, renameProject } from "@/app/actions/projects";
+import { overallProgress } from "@/lib/progress";
+import { projectStatus, TONE_OVERLAY, TONE_GLYPH } from "@/lib/status";
+import { FadeImg } from "@/components/mono/fade-img";
 
 export type DashProject = {
   id: string;
@@ -14,7 +17,11 @@ export type DashProject = {
   source_ref: string;
   thumbnail_url: string | null;
   created_at: string;
-  clips: Array<{ id: string; render_status: string }> | null;
+  analyze_stage?: string | null;
+  analyze_stage_pct?: number | null;
+  analyze_stage_started_at?: string | null;
+  duration_secs?: number | null;
+  clips: Array<{ id: string; render_status: string; selected?: boolean }> | null;
 };
 
 const FILTER_OPTIONS: Array<{
@@ -23,15 +30,21 @@ const FILTER_OPTIONS: Array<{
   match: (p: DashProject) => boolean;
 }> = [
   { value: "all", label: "All", match: () => true },
-  { value: "done", label: "Done", match: (p) => p.status === "done" },
+  {
+    value: "review",
+    label: "To review",
+    match: (p) => p.status === "awaiting_selection",
+  },
   {
     value: "active",
     label: "In progress",
     match: (p) =>
-      p.status === "analyzing" ||
-      p.status === "rendering" ||
-      p.status === "pending" ||
-      p.status === "awaiting_selection",
+      p.status === "analyzing" || p.status === "rendering" || p.status === "pending",
+  },
+  {
+    value: "ready",
+    label: "Has ready clips",
+    match: (p) => (p.clips ?? []).some((c) => c.render_status === "done"),
   },
   { value: "failed", label: "Failed", match: (p) => p.status === "failed" },
 ];
@@ -66,12 +79,12 @@ export function DashboardGrid({ projects }: { projects: DashProject[] }) {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search title or URL…"
-            className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 pl-9 text-sm text-white placeholder:text-zinc-600 focus:border-indigo-400 focus:outline-none"
+            placeholder="Search episodes…"
+            className="w-full rounded-md border border-ce-rule bg-ce-surface px-3 py-2 pl-9 text-sm text-white placeholder:text-ce-ink-3 focus:border-ce-ink focus:outline-none"
           />
           <svg
             aria-hidden
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500"
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ce-ink-3"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -81,7 +94,7 @@ export function DashboardGrid({ projects }: { projects: DashProject[] }) {
             <path d="M21 21l-4.35-4.35" strokeLinecap="round" />
           </svg>
         </div>
-        <div className="flex flex-wrap gap-1 rounded-md border border-zinc-800 bg-zinc-950 p-1">
+        <div className="flex flex-wrap gap-1 rounded-md border border-ce-rule bg-ce-surface p-1">
           {FILTER_OPTIONS.map((opt) => (
             <button
               key={opt.value}
@@ -89,8 +102,8 @@ export function DashboardGrid({ projects }: { projects: DashProject[] }) {
               onClick={() => setFilter(opt.value)}
               className={`rounded px-3 py-1 text-xs font-medium transition ${
                 filter === opt.value
-                  ? "bg-zinc-800 text-white"
-                  : "text-zinc-400 hover:text-white"
+                  ? "bg-ce-surface-3 text-white"
+                  : "text-ce-ink-2 hover:text-white"
               }`}
             >
               {opt.label}
@@ -100,7 +113,7 @@ export function DashboardGrid({ projects }: { projects: DashProject[] }) {
       </div>
 
       {filtered.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-zinc-800 p-10 text-center text-sm text-zinc-500">
+        <div className="rounded-md border border-ce-rule p-10 text-center text-sm text-ce-ink-3">
           {query || filter !== "all"
             ? "Nothing matches this filter."
             : "No projects yet."}
@@ -119,9 +132,7 @@ export function DashboardGrid({ projects }: { projects: DashProject[] }) {
 function ProjectCard({ project }: { project: DashProject }) {
   const clips = project.clips ?? [];
   const total = clips.length;
-  const ready = clips.filter((c) => c.render_status === "done").length;
   const failed = clips.filter((c) => c.render_status === "failed").length;
-  const rendering = clips.filter((c) => c.render_status === "rendering").length;
   const [renaming, setRenaming] = useState(false);
   const [localTitle, setLocalTitle] = useState(friendlyTitle(project));
 
@@ -131,7 +142,7 @@ function ProjectCard({ project }: { project: DashProject }) {
 
   if (renaming) {
     return (
-      <div className="group relative flex flex-col overflow-hidden rounded-xl border border-indigo-500/50 bg-zinc-950">
+      <div className="group relative flex flex-col overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface">
         <Poster
           thumbnailUrl={project.thumbnail_url}
           kind={project.source_kind}
@@ -153,7 +164,7 @@ function ProjectCard({ project }: { project: DashProject }) {
   return (
     <Link
       href={`/project/${project.id}`}
-      className="group relative flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 transition hover:-translate-y-0.5 hover:border-zinc-600 hover:shadow-[0_8px_32px_rgba(0,0,0,0.4)]"
+      className="group relative flex flex-col overflow-hidden rounded-[10px] border border-ce-rule bg-ce-surface transition hover:border-ce-rule-strong"
     >
       <Poster
         thumbnailUrl={project.thumbnail_url}
@@ -162,7 +173,7 @@ function ProjectCard({ project }: { project: DashProject }) {
       />
 
       <div className="absolute right-3 top-3 flex items-center gap-2">
-        <StatusPill status={project.status} />
+        <StatusPill project={project} />
         <ProjectMenu
           projectId={project.id}
           title={friendlyTitle(project)}
@@ -170,67 +181,30 @@ function ProjectCard({ project }: { project: DashProject }) {
         />
       </div>
 
-      {total > 0 ? (
-        <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
-          {ready > 0 ? (
-            <OverlayChip
-              label={`${ready} ready`}
-              className="bg-emerald-500/85 text-black"
-            />
-          ) : null}
-          {rendering > 0 ? (
-            <OverlayChip
-              label={`${rendering} rendering`}
-              className="bg-indigo-500/85 text-white"
-            />
-          ) : null}
-          <OverlayChip
-            label={`${total} clip${total === 1 ? "" : "s"}`}
-            className="bg-black/60 text-white/90 border border-white/15"
-          />
-        </div>
-      ) : null}
-
       <div className="flex flex-1 flex-col gap-2 p-4">
-        <h2 className="line-clamp-2 text-base font-semibold leading-tight text-white group-hover:text-indigo-200">
+        <h2 className="line-clamp-2 text-base font-semibold leading-tight text-white group-hover:text-ce-ink">
           {friendlyTitle(project)}
         </h2>
-        <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500">
+        <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ce-ink-3">
           <span>{relativeTime(project.created_at)}</span>
           {total > 0 ? (
             <>
               <span aria-hidden>·</span>
               <span>
-                <span className="text-zinc-300">{total}</span> candidate
-                {total === 1 ? "" : "s"}
+                <span className="text-ce-ink-2">{total}</span> clip
+                {total === 1 ? "" : "s"} found
               </span>
             </>
           ) : null}
           {failed > 0 ? (
             <>
               <span aria-hidden>·</span>
-              <span className="text-red-400">{failed} failed</span>
+              <span className="text-ce-ink">{failed} render{failed === 1 ? "" : "s"} failed</span>
             </>
           ) : null}
         </div>
       </div>
     </Link>
-  );
-}
-
-function OverlayChip({
-  label,
-  className,
-}: {
-  label: string;
-  className: string;
-}) {
-  return (
-    <span
-      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold backdrop-blur ${className}`}
-    >
-      {label}
-    </span>
   );
 }
 
@@ -245,23 +219,22 @@ function Poster({
 }) {
   if (thumbnailUrl) {
     return (
-      <div className="relative aspect-[16/9] w-full overflow-hidden bg-black">
+      <div className="relative aspect-[16/9] w-full overflow-hidden bg-ce-surface-2">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
+        <FadeImg
           src={thumbnailUrl}
           alt=""
           className="absolute inset-0 h-full w-full object-cover transition group-hover:scale-[1.02]"
           loading="lazy"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
-        <span className="absolute bottom-3 left-3 rounded border border-white/20 bg-black/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/80 backdrop-blur">
+        <span className="absolute bottom-3 left-3 rounded border border-white/20 bg-black/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/80 ">
           {kind === "youtube_url" ? "YouTube" : "Upload"}
         </span>
       </div>
     );
   }
-  const hue = hashHue(title);
-  const bg = `linear-gradient(135deg, hsl(${hue}, 65%, 22%), hsl(${(hue + 40) % 360}, 55%, 12%))`;
+  // Mono: no generated colour; an upload without a thumbnail is a plain plate.
+  const bg = "var(--ce-surface-2)";
   return (
     <div
       className="relative flex aspect-[16/9] w-full items-center justify-center bg-black"
@@ -270,30 +243,31 @@ function Poster({
       <span className="text-lg font-semibold uppercase tracking-[0.2em] text-white/70">
         {kind === "youtube_url" ? "URL" : "FILE"}
       </span>
-      <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-      <span className="absolute bottom-3 left-3 rounded border border-white/20 bg-black/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/80 backdrop-blur">
+      <span className="absolute bottom-3 left-3 rounded border border-white/20 bg-black/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/80 ">
         {kind === "youtube_url" ? "YouTube" : "Upload"}
       </span>
     </div>
   );
 }
 
-function StatusPill({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    pending: "bg-zinc-900/90 text-zinc-300 border-zinc-700",
-    analyzing: "bg-indigo-500/90 text-white border-indigo-400",
-    awaiting_selection: "bg-amber-500/90 text-black border-amber-400",
-    rendering: "bg-indigo-500/90 text-white border-indigo-400",
-    done: "bg-emerald-500/90 text-black border-emerald-400",
-    failed: "bg-red-500/90 text-white border-red-400",
-  };
+function StatusPill({ project }: { project: DashProject }) {
+  const st = projectStatus(
+    project.status,
+    project.clips ?? [],
+    project.status === "analyzing"
+      ? overallProgress({
+          stage: project.analyze_stage,
+          stagePct: project.analyze_stage_pct,
+          stageStartedAt: project.analyze_stage_started_at,
+          durationSecs: project.duration_secs,
+        })
+      : null,
+  );
   return (
     <span
-      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium capitalize shadow-sm backdrop-blur ${
-        styles[status] ?? "bg-zinc-900/90 text-zinc-300 border-zinc-700"
-      }`}
+      className={`rounded-[2px] px-2 py-1 ${TONE_OVERLAY[st.tone]}`}
     >
-      {status.replace("_", " ")}
+      <span aria-hidden className={`mr-1.5 inline-block ${st.tone === "work" ? "ce-spin" : ""}`}>{TONE_GLYPH[st.tone]}</span>{st.label}
     </span>
   );
 }
@@ -333,14 +307,6 @@ function relativeTime(iso: string): string {
   });
 }
 
-function hashHue(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) {
-    h = (h << 5) - h + s.charCodeAt(i);
-    h |= 0;
-  }
-  return Math.abs(h) % 360;
-}
 
 function ProjectMenu({
   projectId,
@@ -398,7 +364,7 @@ function ProjectMenu({
             setOpen((prev) => !prev);
           }}
           aria-label="Project menu"
-          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white/80 backdrop-blur hover:bg-black/80"
+          className="flex h-7 w-7 items-center justify-center rounded-[3px] border border-white/20 bg-black/60 text-white/80 hover:bg-black/80"
         >
           <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="currentColor">
             <circle cx="4" cy="10" r="1.6" />
@@ -407,7 +373,7 @@ function ProjectMenu({
           </svg>
         </button>
         {open ? (
-          <div className="absolute right-0 top-9 z-20 w-44 overflow-hidden rounded-md border border-zinc-800 bg-zinc-950 shadow-xl">
+          <div className="absolute right-0 top-9 z-20 w-44 overflow-hidden rounded-md border border-ce-rule bg-ce-surface ">
             <button
               type="button"
               onClick={(e) => {
@@ -416,14 +382,14 @@ function ProjectMenu({
                 setOpen(false);
                 onRename();
               }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-zinc-200 hover:bg-zinc-900"
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-ce-ink hover:bg-ce-surface-2"
             >
               Rename
             </button>
             <button
               type="button"
               onClick={requestDelete}
-              className="flex w-full items-center gap-2 border-t border-zinc-800 px-3 py-2 text-left text-xs text-red-300 hover:bg-red-950/40"
+              className="flex w-full items-center gap-2 border-t border-ce-rule px-3 py-2 text-left text-xs text-ce-ink hover:bg-ce-surface-2"
             >
               Delete project
             </button>
@@ -488,18 +454,18 @@ function ConfirmDeleteDialog({
         tabIndex={-1}
         aria-label="Close"
         onClick={onCancel}
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/70 "
       />
       <div
         role="dialog"
         aria-modal="true"
-        className="relative w-full max-w-md overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl"
+        className="ce-pop relative w-full max-w-md overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface "
       >
         <div className="p-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500/15">
+          <div className="flex h-9 w-9 items-center justify-center rounded-[3px] bg-ce-surface-2">
             <svg
               viewBox="0 0 24 24"
-              className="h-5 w-5 text-red-400"
+              className="h-5 w-5 text-ce-ink"
               fill="none"
               stroke="currentColor"
               strokeWidth="2"
@@ -514,24 +480,24 @@ function ConfirmDeleteDialog({
           <h2 className="mt-4 text-lg font-semibold text-white">
             Delete this project?
           </h2>
-          <p className="mt-1.5 text-sm text-zinc-400">
-            <span className="text-zinc-200">&ldquo;{title}&rdquo;</span> and
+          <p className="mt-1.5 text-sm text-ce-ink-2">
+            <span className="text-ce-ink">&ldquo;{title}&rdquo;</span> and
             every clip inside it (rendered + candidates) will be permanently
             removed, along with the source and clip files in storage. This
             can&rsquo;t be undone.
           </p>
           {error ? (
-            <div className="mt-4 rounded border border-red-900/60 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+            <div className="ce-error mt-4 rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
               {error}
             </div>
           ) : null}
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-zinc-900 bg-zinc-950/60 p-3">
+        <div className="flex items-center justify-end gap-2 border-t border-ce-rule bg-ce-surface/60 p-3">
           <button
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+            className="rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm text-ce-ink hover:border-ce-rule-strong disabled:opacity-50"
           >
             Cancel
           </button>
@@ -539,9 +505,10 @@ function ConfirmDeleteDialog({
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            className="rounded-md bg-red-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-400 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm font-medium text-ce-ink hover:bg-ce-surface-2 disabled:opacity-50"
           >
-            {busy ? "Deleting…" : "Delete project"}
+            <span aria-hidden>✕</span>
+              {busy ? "Deleting…" : "Delete project"}
           </button>
         </div>
       </div>
@@ -592,23 +559,23 @@ function RenameForm({
         onChange={(e) => setValue(e.target.value)}
         autoFocus
         maxLength={200}
-        className="w-full rounded border border-zinc-800 bg-black px-2 py-1.5 text-sm text-white focus:border-indigo-400 focus:outline-none"
+        className="w-full rounded border border-ce-rule bg-black px-2 py-1.5 text-sm text-white focus:border-ce-ink focus:outline-none"
       />
       {error ? (
-        <div className="text-[10px] text-red-400">{error}</div>
+        <div className="ce-error text-[10px] text-ce-ink">{error}</div>
       ) : null}
       <div className="flex justify-end gap-2 text-xs">
         <button
           type="button"
           onClick={() => onCancel()}
-          className="rounded border border-zinc-800 px-2 py-1 text-zinc-400 hover:border-zinc-600"
+          className="rounded border border-ce-rule px-2 py-1 text-ce-ink-2 hover:border-ce-rule-strong"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={busy}
-          className="rounded bg-indigo-500 px-2.5 py-1 font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+          className="rounded bg-ce-ink px-2.5 py-1 font-medium text-ce-bg hover:bg-ce-ink-hover disabled:opacity-50"
         >
           {busy ? "Saving…" : "Save"}
         </button>

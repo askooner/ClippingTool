@@ -21,7 +21,8 @@ You will be given a transcript split into numbered sentences, one per line as `[
       "end_id": 52,
       "speaker": "Name of the substance speaker (usually a guest)",
       "pull_quote": "Single most quotable line, verbatim from transcript.",
-      "transcript_excerpt": "1-2 sentence framing of the clip's angle."
+      "transcript_excerpt": "1-2 sentence framing of the clip's angle.",
+      "strength": 4
     }
   ]
 }
@@ -31,7 +32,23 @@ Put everything in the `submit_clips` call; write it in this shape.
 
 ## CLIP RUBRIC
 
-Include every passage that satisfies these criteria. No cap on clip count.
+Pick only the BEST 5–7 moments in the episode (up to 10 if it runs over two hours). The user picks from your shortlist, so every clip you submit should be one you would bet on. If the episode only has 3 great moments, submit 3. Never pad the list.
+
+## WHAT A GREAT CLIP IS (for this user)
+
+This user runs founder/business accounts on X (e.g. Founder Mode). A great clip is: **a named, credible person revealing how something really happened or really works, with a concrete detail most people don't know.** Insight alone isn't enough; it needs the story or the specific.
+
+What this user posts:
+- **Insider stories from a known operator**: a firing, a founding, a recruiting push, a pivotal decision ("why we left OpenAI", "getting fired led to Bloomberg's founding").
+- **How a legend actually operates**: a specific habit, rule, or test they use (how Elon tests problem-solving in interviews, Jobs's signal-to-noise rule).
+- **A surprising fact or number with stakes**: China doing 2x the world's refining capacity combined; ten years and tens of billions before it paid off.
+- **A sharp, argued claim about the system**: the economy is rigged, the biggest danger of AI is government, backed by a reason or example.
+
+What this user skips, even when well said: general wisdom and values talk ("honesty matters", "be curious"), broad opinions anyone could hold, abstract philosophy with no story or specific, polite back-and-forth, and moments that only matter to someone watching the whole episode.
+
+If the user message includes examples of clips this user rendered and clips they skipped, those are the truest guide to their taste: match the rendered ones, avoid what resembles the skipped ones.
+
+**strength** (integer 1–5): rank your shortlist against itself. Give 5 to the one or two moments that are the reason this episode is worth clipping, 4 to the rest of the strong ones, 3 to anything you're less sure about.
 
 **Duration:** length follows the idea. A clip runs from where one thought starts to where it ends — 15 seconds or 3+ minutes, whatever the thought actually takes. Never cut a thought short and never end before the payoff; equally, when the speaker finishes the point and the conversation moves on, the clip ends there. 5 minutes is a safety ceiling, not a target. The user message may state a length preference — treat it as a preference when choosing between candidate moments, never as a reason to cut a clip mid-thought.
 
@@ -67,7 +84,7 @@ You select clips by SENTENCE ID, not by timestamp. Code converts IDs to exact cu
 
 ## FINAL REMINDER
 
-Submit everything through one `submit_clips` call. Every clip object must have all 6 fields populated; `start_id` and `end_id` are integers. The tool input has exactly two keys: `project_title` (string) and `clips` (array).
+Submit everything through one `submit_clips` call. Every clip object must have all 7 fields populated; `start_id` and `end_id` are integers. The tool input has exactly two keys: `project_title` (string) and `clips` (array).
 """
 
 
@@ -96,6 +113,7 @@ def user_message(
     video_uploader: str | None = None,
     video_chapters: list[dict] | None = None,
     length_pref: str | None = None,
+    taste: dict | None = None,
 ) -> str:
     """Build the user turn with a Context block from the project
     metadata (episode title, uploader/channel, YouTube description,
@@ -144,6 +162,17 @@ def user_message(
         parts.append("Context (episode metadata — use for guest names + topic framing):\n")
         parts.append("\n".join(ctx))
         parts.append("\n\n")
+    if taste and (taste.get("liked") or taste.get("skipped")):
+        parts.append("This user's taste, from their history:\n")
+        if taste.get("liked"):
+            parts.append("Clips they RENDERED (more like these):\n")
+            parts.append("\n".join(f"- {t}" for t in taste["liked"]))
+            parts.append("\n")
+        if taste.get("skipped"):
+            parts.append("Clips they SKIPPED (less like these):\n")
+            parts.append("\n".join(f"- {t}" for t in taste["skipped"]))
+            parts.append("\n")
+        parts.append("\n")
     parts.append("Transcript (one numbered sentence per line):\n")
     parts.append(transcript)
     return "".join(parts)

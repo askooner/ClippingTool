@@ -101,7 +101,7 @@ export async function createProject(
     projectId = input.projectId;
   }
 
-  revalidatePath("/dashboard");
+  revalidatePath("/library");
   return { ok: true, projectId };
 }
 
@@ -532,7 +532,7 @@ export async function deleteProject(
     .eq("id", projectId);
   if (error) return { ok: false, error: error.message };
 
-  revalidatePath("/dashboard");
+  revalidatePath("/library");
   return { ok: true };
 }
 
@@ -560,7 +560,7 @@ export async function renameProject(
     .eq("user_id", user.id);
   if (error) return { ok: false, error: error.message };
 
-  revalidatePath("/dashboard");
+  revalidatePath("/library");
   revalidatePath(`/project/${projectId}`);
   return { ok: true };
 }
@@ -611,6 +611,24 @@ export async function retryRenderClip(
 
   revalidatePath(`/project/${clip.project_id}`);
   return { ok: true };
+}
+
+/**
+ * Record that a rendered clip was downloaded (for the Clips list).
+ * Best-effort: silently does nothing if migration 0020 isn't applied.
+ */
+export async function markClipDownloaded(clipId: string): Promise<void> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return;
+  await supabase
+    .from("clips")
+    .update({ downloaded_at: new Date().toISOString() })
+    .eq("id", clipId)
+    .eq("user_id", user.id);
+  revalidatePath("/clips");
 }
 
 /**
@@ -1114,4 +1132,24 @@ function makeFakeClips(projectId: string, userId: string) {
     caption_x: `${s.pull}\n\nNew episode out now.`,
     aspect_ratio: "9:16",
   }));
+}
+
+
+/**
+ * A fresh signed URL for one rendered clip. Downloads always use this,
+ * because the page's URLs are signed for 1 hour and a long-open tab
+ * would otherwise save Supabase's "expired" error as the .mp4.
+ */
+export async function getFreshClipUrl(clipId: string): Promise<string | null> {
+  const supabase = await createClient();
+  const { data: row } = await supabase
+    .from("clips")
+    .select("clip_storage_path")
+    .eq("id", clipId)
+    .single();
+  if (!row?.clip_storage_path) return null;
+  const { data } = await supabase.storage
+    .from("clips")
+    .createSignedUrl(row.clip_storage_path, 60 * 60);
+  return data?.signedUrl ?? null;
 }

@@ -14,8 +14,8 @@ export function AccountDangerZone({ email }: { email: string }) {
 
   return (
     <>
-      <section className="mt-8 rounded-xl border border-red-900/50 bg-red-950/10">
-        <div className="border-b border-red-900/40 px-5 py-3 text-xs font-medium uppercase tracking-wide text-red-400">
+      <section className="mt-8 rounded-[10px] border border-ce-rule-strong bg-ce-surface-2">
+        <div className="border-b border-ce-rule-strong px-5 py-3 text-xs font-medium uppercase tracking-wide text-ce-ink">
           Danger zone
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 p-5">
@@ -23,7 +23,7 @@ export function AccountDangerZone({ email }: { email: string }) {
             <div className="text-sm font-semibold text-white">
               Delete account
             </div>
-            <p className="mt-1 text-xs text-zinc-500">
+            <p className="mt-1 text-xs text-ce-ink-3">
               Permanently removes every project, clip, and file. Cannot be
               undone.
             </p>
@@ -31,7 +31,7 @@ export function AccountDangerZone({ email }: { email: string }) {
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="rounded-md border border-red-800 bg-red-950/40 px-3 py-1.5 text-sm text-red-200 hover:border-red-600"
+            className="rounded-md border border-ce-rule-strong bg-ce-surface-2 px-3 py-1.5 text-sm text-ce-ink hover:border-ce-ink"
           >
             Delete account…
           </button>
@@ -93,18 +93,18 @@ function DeleteAccountDialog({
         tabIndex={-1}
         aria-label="Close"
         onClick={() => (busy ? null : onClose())}
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/70 "
       />
       <div
         role="dialog"
         aria-modal="true"
-        className="relative w-full max-w-md overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl"
+        className="ce-pop relative w-full max-w-md overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface "
       >
         <div className="p-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500/15">
+          <div className="flex h-9 w-9 items-center justify-center rounded-[3px] bg-ce-surface-2">
             <svg
               viewBox="0 0 24 24"
-              className="h-5 w-5 text-red-400"
+              className="h-5 w-5 text-ce-ink"
               fill="none"
               stroke="currentColor"
               strokeWidth="2"
@@ -119,13 +119,13 @@ function DeleteAccountDialog({
           <h2 className="mt-4 text-lg font-semibold text-white">
             Delete your account?
           </h2>
-          <p className="mt-1.5 text-sm text-zinc-400">
+          <p className="mt-1.5 text-sm text-ce-ink-2">
             This permanently deletes every project, clip candidate, rendered
             MP4, and source file in storage. Your auth record goes too. There
             is no undo.
           </p>
-          <label className="mt-4 block text-xs text-zinc-500">
-            Type <span className="font-mono text-zinc-300">{email}</span> to
+          <label className="mt-4 block text-xs text-ce-ink-3">
+            Type <span className="font-mono text-ce-ink-2">{email}</span> to
             confirm
           </label>
           <input
@@ -133,21 +133,21 @@ function DeleteAccountDialog({
             value={confirmValue}
             onChange={(e) => setConfirmValue(e.target.value)}
             autoFocus
-            className="mt-1 w-full rounded-md border border-zinc-800 bg-black px-3 py-2 text-sm text-white focus:border-red-500 focus:outline-none"
+            className="mt-1 w-full rounded-md border border-ce-rule bg-black px-3 py-2 text-sm text-white focus:border-ce-ink focus:outline-none"
             placeholder={email}
           />
           {error ? (
-            <div className="mt-3 rounded border border-red-900/60 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+            <div className="ce-error mt-3 rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
               {error}
             </div>
           ) : null}
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-zinc-900 bg-zinc-950/60 p-3">
+        <div className="flex items-center justify-end gap-2 border-t border-ce-rule bg-ce-surface/60 p-3">
           <button
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+            className="rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm text-ce-ink hover:border-ce-rule-strong disabled:opacity-50"
           >
             Cancel
           </button>
@@ -155,9 +155,10 @@ function DeleteAccountDialog({
             type="button"
             onClick={onConfirm}
             disabled={busy || !canDelete}
-            className="rounded-md bg-red-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm font-medium text-ce-ink hover:bg-ce-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy ? "Deleting…" : "Delete account"}
+            <span aria-hidden>✕</span>
+              {busy ? "Deleting…" : "Delete account"}
           </button>
         </div>
       </div>

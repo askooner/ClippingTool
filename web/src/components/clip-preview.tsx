@@ -167,7 +167,7 @@ export function ClipPreview({
   // will use on the target aspect.
   return (
     <div className="flex flex-col gap-3">
-      <div className="relative overflow-hidden rounded-lg bg-black">
+      <div className="relative overflow-hidden rounded-md bg-black">
         <div className="relative w-full">
           <div
             className="relative w-full"
@@ -229,7 +229,7 @@ export function ClipPreview({
         onCaptionOffsetChange={setCaptionOffsetSec}
       />
       {!hasLiveCaptions ? (
-        <div className="rounded border border-amber-800/50 bg-amber-950/20 px-3 py-2 text-[11px] text-amber-300/90">
+        <div className="rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-[11px] text-ce-ink">
           Live-synced captions aren&rsquo;t stored for this project. Re-analyze
           it (or start a new one) after applying migration 0012 to see word-
           by-word captions here. Style + position preview still works.
@@ -247,7 +247,7 @@ export function ClipPreview({
         onChangeEnd={(e) => commitRange(start, e)}
       />
 
-      <div className="divide-y divide-zinc-900 rounded-md border border-zinc-900 bg-zinc-950/50 px-3">
+      <div className="divide-y divide-ce-rule rounded-md border border-ce-rule bg-ce-surface/50 px-3">
         <NudgeRow
           label="Start"
           seconds={start}
@@ -305,7 +305,7 @@ function AspectFrame({ aspect }: { aspect: string }) {
           />
         </>
       )}
-      <div className="pointer-events-none absolute left-2 top-2 rounded border border-white/25 bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white/80 backdrop-blur">
+      <div className="pointer-events-none absolute left-2 top-2 rounded border border-white/25 bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white/80 ">
         {aspect} crop
       </div>
     </>
@@ -521,7 +521,7 @@ function TransportBar({
           type="button"
           onClick={onTogglePlay}
           aria-label={playing ? "Pause" : "Play"}
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:bg-white/90"
+          className="flex h-8 w-8 items-center justify-center rounded-[3px] bg-white text-black hover:bg-white/90"
         >
           {playing ? (
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
@@ -534,25 +534,25 @@ function TransportBar({
             </svg>
           )}
         </button>
-        <span className="font-mono text-[11px] tabular-nums text-zinc-300">
+        <span className="font-mono text-[11px] tabular-nums text-ce-ink-2">
           {formatTime(current)}{" "}
-          <span className="text-zinc-600">
+          <span className="text-ce-ink-3">
             / clip {formatTime(start)}–{formatTime(end)} ({formatDurationLong(duration)})
           </span>
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <label className="flex cursor-pointer items-center gap-1.5 text-zinc-400 hover:text-white">
+        <label className="flex cursor-pointer items-center gap-1.5 text-ce-ink-2 hover:text-white">
           <input
             type="checkbox"
             checked={loopClip}
             onChange={(e) => onLoopChange(e.target.checked)}
-            className="h-3.5 w-3.5 accent-indigo-500"
+            className="h-3.5 w-3.5 accent-ce-ink"
           />
           Loop clip
         </label>
-        <div className="flex items-center gap-1 rounded border border-zinc-800 bg-black px-2 py-0.5">
-          <span className="text-[10px] uppercase tracking-wide text-zinc-500">
+        <div className="flex items-center gap-1 rounded border border-ce-rule bg-black px-2 py-0.5">
+          <span className="text-[10px] uppercase tracking-wide text-ce-ink-3">
             Cap sync
           </span>
           <button
@@ -562,12 +562,12 @@ function TransportBar({
                 Math.max(-0.5, Math.round((captionOffsetSec - 0.05) * 100) / 100),
               )
             }
-            className="rounded px-1 font-mono text-[11px] text-zinc-300 hover:text-white"
+            className="rounded px-1 font-mono text-[11px] text-ce-ink-2 hover:text-white"
             title="Delay captions 50ms"
           >
             −
           </button>
-          <span className="min-w-[36px] text-center font-mono text-[11px] text-zinc-200">
+          <span className="min-w-[36px] text-center font-mono text-[11px] text-ce-ink">
             {offsetMs >= 0 ? `+${offsetMs}` : offsetMs}ms
           </span>
           <button
@@ -577,7 +577,7 @@ function TransportBar({
                 Math.min(1, Math.round((captionOffsetSec + 0.05) * 100) / 100),
               )
             }
-            className="rounded px-1 font-mono text-[11px] text-zinc-300 hover:text-white"
+            className="rounded px-1 font-mono text-[11px] text-ce-ink-2 hover:text-white"
             title="Advance captions 50ms"
           >
             +
@@ -585,7 +585,7 @@ function TransportBar({
         </div>
         <span
           className={`text-[11px] ${
-            saveState === "error" ? "text-red-400" : "text-zinc-600"
+            saveState === "error" ? "text-ce-ink" : "text-ce-ink-3"
           }`}
         >
           {saveState === "saving"
@@ -657,7 +657,7 @@ function Timeline({
 
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between text-[10px] font-mono uppercase tracking-wide text-zinc-500">
+      <div className="mb-1.5 flex items-center justify-between text-[10px] font-mono uppercase tracking-wide text-ce-ink-3">
         <span>0:00</span>
         <span>Source</span>
         <span>{formatTime(duration)}</span>
@@ -669,11 +669,11 @@ function Timeline({
           setDrag("seek");
           onSeek(toSec(e.clientX));
         }}
-        className="relative h-10 cursor-pointer select-none rounded bg-zinc-900"
+        className="relative h-10 cursor-pointer select-none rounded bg-ce-surface-2"
       >
         {/* Selected clip band */}
         <div
-          className="absolute top-0 h-full rounded bg-indigo-500/25"
+          className="absolute top-0 h-full rounded bg-ce-surface-2"
           style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }}
         />
         {/* Start handle */}
@@ -683,10 +683,10 @@ function Timeline({
             e.stopPropagation();
             setDrag("start");
           }}
-          className="absolute top-0 flex h-full w-3 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-l bg-indigo-500"
+          className="absolute top-0 flex h-full w-3 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-l bg-ce-ink"
           style={{ left: `${startPct}%` }}
         >
-          <span className="h-4 w-0.5 rounded-full bg-white/80" />
+          <span className="h-4 w-0.5 rounded-[3px] bg-white/80" />
         </div>
         {/* End handle */}
         <div
@@ -695,17 +695,17 @@ function Timeline({
             e.stopPropagation();
             setDrag("end");
           }}
-          className="absolute top-0 flex h-full w-3 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-r bg-indigo-500"
+          className="absolute top-0 flex h-full w-3 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-r bg-ce-ink"
           style={{ left: `${endPct}%` }}
         >
-          <span className="h-4 w-0.5 rounded-full bg-white/80" />
+          <span className="h-4 w-0.5 rounded-[3px] bg-white/80" />
         </div>
         {/* Playhead */}
         <div
           className="pointer-events-none absolute top-0 h-full w-[2px] -translate-x-1/2 bg-white"
           style={{ left: `${currentPct}%` }}
         >
-          <span className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-white shadow" />
+          <span className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rounded-[3px] bg-white " />
         </div>
       </div>
     </div>
@@ -726,10 +726,10 @@ function NudgeRow({
   return (
     <div className="flex items-center justify-between gap-2 py-1">
       <div className="flex items-baseline gap-2">
-        <span className="text-[10px] uppercase tracking-wide text-zinc-500">
+        <span className="text-[10px] uppercase tracking-wide text-ce-ink-3">
           {label}
         </span>
-        <span className="font-mono text-sm text-zinc-200">
+        <span className="font-mono text-sm text-ce-ink">
           {formatTimeExact(seconds)}
         </span>
       </div>
@@ -740,7 +740,7 @@ function NudgeRow({
             type="button"
             onClick={() => onCommit(seconds + n)}
             disabled={disabled}
-            className="rounded border border-zinc-800 px-2 py-0.5 font-mono text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-white disabled:opacity-50"
+            className="rounded border border-ce-rule px-2 py-0.5 font-mono text-[11px] text-ce-ink-2 hover:border-ce-rule-strong hover:text-white disabled:opacity-50"
           >
             {n > 0 ? "+" : ""}
             {n}s
@@ -916,7 +916,7 @@ function YouTubePlayer({
 
   if (!videoId) {
     return (
-      <div className="flex h-full items-center justify-center text-sm text-zinc-500">
+      <div className="flex h-full items-center justify-center text-sm text-ce-ink-3">
         Couldn&rsquo;t parse a YouTube ID from this URL.
       </div>
     );
@@ -1069,7 +1069,7 @@ function NativeVideoPlayer({
 
   if (!src) {
     return (
-      <div className="flex h-full items-center justify-center text-sm text-zinc-500">
+      <div className="flex h-full items-center justify-center text-sm text-ce-ink-3">
         No source URL.
       </div>
     );

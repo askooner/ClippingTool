@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -64,6 +65,7 @@ heavy_image = (
         # Deno gives yt-dlp a JS runtime — needed for newer YouTube extractors.
         "curl -fsSL https://deno.land/install.sh | sh",
         "ln -sf /root/.deno/bin/deno /usr/local/bin/deno",
+        "deno --version",  # also busts the layer so a fresh deno installs
         # Install Anton (Impact-like reels/shorts caption font). The
         # other font options in the UI ("inter"/"sans-bold"/"sans")
         # resolve to fonts already provided by fonts-liberation2 +
@@ -81,7 +83,11 @@ heavy_image = (
         # stable releases — dev builds (dev0 suffix) aren't
         # available here, so this pin has to stay at the latest
         # stable that actually exists on the mirror.
-        "yt-dlp>=2026.8.19",
+        # [default] bundles yt-dlp-ejs, the YouTube challenge solver
+        # matched to this yt-dlp version. The remote GitHub solver
+        # drifted out of sync with deno and crashed, leaving downloads
+        # throttled until they timed out.
+        "yt-dlp[default]>=2026.8.19",
         "anthropic>=0.75.0",
         "supabase>=2.8.0",
         "pydantic>=2.9.0",
@@ -141,6 +147,12 @@ def start_render(payload: dict) -> dict:
     clips = res.data or []
     if not clips:
         return {"project_id": project_id, "spawned": 0}
+
+    # Mark them rendering at dispatch, so "selected + pending" only ever
+    # means "ticked, not sent yet" and never looks like queued work.
+    sb.table("clips").update({"render_status": "rendering"}).in_(
+        "id", [r["id"] for r in clips]
+    ).execute()
 
     call_ids = []
     for row in clips:
@@ -229,10 +241,9 @@ def analyze_project(project_id: str) -> dict:
         _set_project_status(sb, project_id, "analyzing")
         sb.table("projects").update({
             "analyze_started_at": _now_iso(),
-            "analyze_stage": "fetching",
-            "analyze_stage_pct": 0,
             "error_message": None,
         }).eq("id", project_id).execute()
+        _set_stage(sb, project_id, "fetching")
         print(f"[{project_id}] status -> analyzing")
     except Exception as e:
         import traceback
@@ -247,6 +258,12 @@ def analyze_project(project_id: str) -> dict:
 
             duration_secs = _probe_duration(source_path)
             print(f"[{project_id}] duration: {duration_secs:.1f}s")
+            # Save the length now so the progress card can estimate
+            # time left from the start, not only once analyze is done.
+            try:
+                sb.table("projects").update({"duration_secs": int(duration_secs)}).eq("id", project_id).execute()
+            except Exception as e:
+                print(f"[{project_id}] early duration save failed: {e}", flush=True)
 
             # Extract a poster frame for upload projects (URL projects
             # already have YouTube's thumbnail from oEmbed at create
@@ -269,10 +286,7 @@ def analyze_project(project_id: str) -> dict:
                     "analyze_stage_pct": int(pct * 100),
                 }).eq("id", project_id).execute()
 
-            sb.table("projects").update({
-                "analyze_stage": "transcribing",
-                "analyze_stage_pct": 0,
-            }).eq("id", project_id).execute()
+            _set_stage(sb, project_id, "transcribing")
             segments, words = _transcribe_full_cached(
                 project_id,
                 source_path,
@@ -287,10 +301,7 @@ def analyze_project(project_id: str) -> dict:
                 f"{len(segments)} segments · {len(sentences)} sentences"
             )
 
-            sb.table("projects").update({
-                "analyze_stage": "reasoning",
-                "analyze_stage_pct": 0,
-            }).eq("id", project_id).execute()
+            _set_stage(sb, project_id, "reasoning")
             speakers_note = _format_speakers(project.get("speakers"))
             # Feed Claude everything we can know about the source
             # BEFORE calling it. For URL projects, pull full YouTube
@@ -332,6 +343,7 @@ def analyze_project(project_id: str) -> dict:
                 video_uploader=video_uploader,
                 video_chapters=video_chapters,
                 length_pref=project.get("clip_length_pref"),
+                taste=_user_taste(sb, user_id, project_id),
                 stash_key=project_id,
             )
             print(
@@ -346,17 +358,39 @@ def analyze_project(project_id: str) -> dict:
             flagged = sum(1 for c in clips if c.get("boundary_flag"))
             print(f"[{project_id}] {len(clips)} clips after boundary passes · {flagged} flagged")
 
-            # Captions are written per clip AFTER boundaries are final,
-            # so every quote comes from the exact range that renders.
-            _write_captions_for_clips(
-                clips, sentences,
-                episode_title=episode_title,
-                channel=video_uploader,
-                speakers_note=speakers_note,
-                video_description=video_description,
-                source_url=source_url_ctx,
-                log=lambda m: print(f"[{project_id}] {m}", flush=True),
-            )
+            # Scores are a ranking. Claude grades generously, so enforce
+            # it here: top ~25% stay 5, up to 40% total are 4+, rest 3.
+            # Hard shortlist: the strongest few, never a long list.
+            cap = 10 if (duration_secs or 0) > 2 * 3600 else 7
+            if len(clips) > cap:
+                keep = set(sorted(range(len(clips)),
+                                  key=lambda i: -(_clamp_score(clips[i].get("strength")) or 0))[:cap])
+                print(f"[{project_id}] shortlist: kept {cap} of {len(clips)} clips", flush=True)
+                clips = [c for i, c in enumerate(clips) if i in keep]
+
+            # With a 5-7 clip shortlist, captions for every clip are cheap.
+            top = clips
+            if top:
+                _set_stage(sb, project_id, "captions")
+
+                def _on_caption_progress(done: int, total: int) -> None:
+                    try:
+                        sb.table("projects").update({
+                            "analyze_stage_pct": int(done * 100 / max(1, total)),
+                        }).eq("id", project_id).execute()
+                    except Exception as e:  # progress is cosmetic
+                        print(f"[{project_id}] caption progress update failed: {e}", flush=True)
+
+                _write_captions_for_clips(
+                    top, sentences,
+                    on_progress=_on_caption_progress,
+                    episode_title=episode_title,
+                    channel=video_uploader,
+                    speakers_note=speakers_note,
+                    video_description=video_description,
+                    source_url=source_url_ctx,
+                    log=lambda m: print(f"[{project_id}] {m}", flush=True),
+                )
 
             # Fresh client + retry: the clips insert is the one write
             # that throws away the whole (expensive) analyze run if it
@@ -626,6 +660,23 @@ def _fetch_clip(sb, clip_id: str) -> dict:
     return res.data
 
 
+def _set_stage(sb, project_id: str, stage: str) -> None:
+    """Move analyze to a new stage and stamp when it began (server
+    clock), so the UI's estimate survives leaving and reopening."""
+    payload = {
+        "analyze_stage": stage,
+        "analyze_stage_pct": 0,
+        "analyze_stage_started_at": _now_iso(),
+    }
+    try:
+        sb.table("projects").update(payload).eq("id", project_id).execute()
+    except Exception as e:
+        if "analyze_stage_started_at" not in repr(e):
+            raise
+        payload.pop("analyze_stage_started_at")  # migration 0021 not applied
+        sb.table("projects").update(payload).eq("id", project_id).execute()
+
+
 def _set_project_status(sb, project_id: str, status: str, error_message: str | None = None):
     payload: dict[str, Any] = {"status": status, "updated_at": _now_iso()}
     if error_message:
@@ -649,7 +700,9 @@ def _maybe_finalize_project(sb, project_id: str) -> None:
     rows = res.data or []
     if not rows:
         return
-    if any(r["render_status"] in ("pending", "rendering") for r in rows):
+    # Only in-flight renders hold the project open. A clip ticked while
+    # another rendered is "pending" and must not keep it "rendering".
+    if any(r["render_status"] == "rendering" for r in rows):
         return
     sb.table("projects").update(
         {"status": "done", "updated_at": _now_iso()}
@@ -859,7 +912,6 @@ def _yt_dlp_download(url: str, out: Path) -> None:
         "(KHTML, like Gecko) Version/17.5 Safari/605.1.15",
         # Enable the EJS challenge solver — needed to bypass YouTube's newer
         # JS challenges. Uses the deno runtime we installed in the image.
-        "--remote-components", "ejs:github",
         "--no-check-certificate",
         "--retries", "3",
         "-f",
@@ -924,9 +976,12 @@ def _yt_dlp_base_args() -> list[str]:
         "--extractor-args",
         "youtube:player_client=web_safari,default,tv,ios,mweb,web_creator;formats=missing_pot",
         "--user-agent", _YTDLP_UA,
-        "--remote-components", "ejs:github",
         "--no-check-certificate",
-        "--retries", "3",
+        # The residential proxy drops tunnels now and then (502s, read
+        # timeouts). Ride those out instead of failing the render.
+        "--retries", "10",
+        "--fragment-retries", "10",
+        "--socket-timeout", "30",
     ]
 
 
@@ -1030,6 +1085,12 @@ def _yt_dlp_video_full(url: str, out: Path) -> None:
         "-f",
         # Same hardened waterfall as _yt_dlp_segment — audio-only can
         # never win because every fallback carries [vcodec!=none].
+        # Plain HTTPS DASH H.264 first. Without the protocol filter,
+        # yt-dlp picks YouTube's "Premium" 1080p HLS stream (format 616):
+        # ~3x the bytes, fetched in tiny fragments, so a 42-min episode
+        # took 45+ min and ~1.6 GB of paid proxy bandwidth.
+        "bestvideo[height<=1080][vcodec^=avc1][protocol=https]+bestaudio[ext=m4a][protocol=https]/"
+        "bestvideo[height<=1080][protocol=https]+bestaudio[protocol=https]/"
         "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/"
         "bestvideo[height<=1080]+bestaudio/"
         "best[ext=mp4][vcodec!=none][acodec!=none]/"
@@ -1038,7 +1099,19 @@ def _yt_dlp_video_full(url: str, out: Path) -> None:
         "-o", str(out),
     ]
     print(f"[dl] yt-dlp FULL VIDEO → {out.name} (may take 5-15 min)", flush=True)
-    _yt_dlp_run(args, url, timeout=30 * 60)
+    # Whole-run retries resume the .part files (same output path), so a
+    # dropped proxy tunnel costs a reconnect, not the bytes so far. Each
+    # retry also gets a fresh residential IP.
+    attempts = 4
+    for i in range(1, attempts + 1):
+        try:
+            _yt_dlp_run(args, url, timeout=30 * 60)
+            return
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            if i == attempts:
+                raise
+            print(f"[dl] full video attempt {i} failed ({e}); resuming", flush=True)
+            time.sleep(5 * i)
 
 
 def _yt_dlp_audio_only(url: str, out: Path) -> None:
@@ -1578,6 +1651,48 @@ def _ask_claude_json(system: str, user: str, max_tokens: int) -> Any:
     return clipping.parse_json_loose(text)
 
 
+def _user_taste(sb, user_id: str, project_id: str) -> dict | None:
+    """The user's own picks as few-shot taste examples: up to 25 clips
+    they rendered (newest first) and up to 15 they skipped, taken from
+    episodes where they rendered something (so a skip was a real
+    choice). Never blocks analyze."""
+    try:
+        rows = (
+            sb.table("clips")
+            .select("project_id, title, pull_quote, speaker_label, render_status, selected, created_at")
+            .eq("user_id", user_id)
+            .neq("project_id", project_id)
+            .order("created_at", desc=True)
+            .limit(600)
+            .execute()
+            .data
+            or []
+        )
+    except Exception as e:
+        print(f"[taste] lookup failed (non-fatal): {e}", flush=True)
+        return None
+
+    def line(r: dict) -> str:
+        who = f"{r['speaker_label']}: " if r.get("speaker_label") else ""
+        q = (r.get("pull_quote") or "").strip()
+        q = f' ("{q[:140]}")' if q else ""
+        return f"{who}{r.get('title') or ''}{q}"
+
+    liked = [r for r in rows if r.get("render_status") == "done"]
+    chosen_projects = {r["project_id"] for r in liked}
+    skipped = [
+        r for r in rows
+        if r["project_id"] in chosen_projects
+        and r.get("render_status") != "done" and not r.get("selected")
+    ]
+    # Spread skips across episodes instead of 15 from one.
+    skipped = skipped[::max(1, len(skipped) // 15)][:15]
+    if not liked:
+        return None
+    print(f"[taste] {len(liked[:25])} rendered + {len(skipped)} skipped examples", flush=True)
+    return {"liked": [line(r) for r in liked[:25]], "skipped": [line(r) for r in skipped]}
+
+
 def _call_claude(
     transcript: str,
     speakers_note: str | None,
@@ -1588,6 +1703,7 @@ def _call_claude(
     video_chapters: list[dict] | None = None,
     length_pref: str | None = None,
     stash_key: str | None = None,
+    taste: dict | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Returns (project_title, clips). project_title may be None if
     Claude returned the older array-only shape.
@@ -1633,6 +1749,7 @@ def _call_claude(
                     video_uploader=video_uploader,
                     video_chapters=video_chapters,
                     length_pref=length_pref,
+                    taste=taste,
                 ),
             }
         ],
@@ -1741,10 +1858,11 @@ CLIPS_TOOL = {
                         "speaker": {"type": "string"},
                         "pull_quote": {"type": "string"},
                         "transcript_excerpt": {"type": "string"},
+                        "strength": {"type": "integer"},
                     },
                     "required": [
                         "title", "start_id", "end_id", "speaker",
-                        "pull_quote", "transcript_excerpt",
+                        "pull_quote", "transcript_excerpt", "strength",
                     ],
                     "additionalProperties": False,
                 },
@@ -1756,6 +1874,14 @@ CLIPS_TOOL = {
 }
 
 
+def _clamp_score(v: Any) -> int | None:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return max(1, min(5, n))
+
+
 def _clip_sentences(c: dict, sentences: list[dict]) -> list[dict]:
     clip_sents = [dict(s) for s in sentences[c["start_id"] : c["end_id"] + 1]]
     if c.get("opening_text") and clip_sents:
@@ -1765,7 +1891,7 @@ def _clip_sentences(c: dict, sentences: list[dict]) -> list[dict]:
     return clip_sents
 
 
-CAPTION_SEARCH_MAX_USES = 3
+CAPTION_SEARCH_MAX_USES = 1  # search results dominate input tokens
 
 
 def _write_caption(
@@ -1807,7 +1933,10 @@ def _write_caption(
     for attempt in range(6):
         forced = attempt >= 4 or len(tools) == 1
         kwargs: dict = dict(
-            model=CLAUDE_MODEL, max_tokens=8000, system=CAPTION_SYSTEM,
+            model=CLAUDE_MODEL, max_tokens=8000,
+            # The guide is identical on every call: cache it.
+            system=[{"type": "text", "text": CAPTION_SYSTEM,
+                     "cache_control": {"type": "ephemeral"}}],
             tools=tools, messages=messages,
         )
         if forced:
@@ -1858,8 +1987,26 @@ def _write_caption(
     }
 
 
+def _rank_strengths(clips: list[dict]) -> None:
+    """Turn Claude's grades into a ranking, in place. Order by its score
+    (ties keep transcript order); the top 25% (at least 1) get 5, up to
+    40% total get 4, everyone else is capped at 3. Never raises a score."""
+    n = len(clips)
+    if not n:
+        return
+    order = sorted(range(n), key=lambda i: -(_clamp_score(clips[i].get("strength")) or 0))
+    fives = max(1, round(n * 0.25))
+    fours = max(fives, round(n * 0.40))
+    for rank, i in enumerate(order):
+        cap = 5 if rank < fives else 4 if rank < fours else 3
+        cur = _clamp_score(clips[i].get("strength"))
+        if cur is not None:
+            clips[i]["strength"] = min(cur, cap)
+
+
 def _write_captions_for_clips(
-    clips: list[dict], sentences: list[dict], *, log: Callable[[str], None], **ctx,
+    clips: list[dict], sentences: list[dict], *, log: Callable[[str], None],
+    on_progress: Callable[[int, int], None] | None = None, **ctx,
 ) -> None:
     """Fill caption fields on each clip in place, a few at a time. A
     failed caption leaves the clip without one (Regenerate fixes it)
@@ -1879,8 +2026,21 @@ def _write_captions_for_clips(
         except Exception as e:
             log(f"[caption] FAILED for {c.get('title')!r}: {type(e).__name__}: {e}")
 
+    import threading
+
+    lock = threading.Lock()
+    finished = [0]
+
+    def tracked(c: dict) -> None:
+        one(c)
+        with lock:
+            finished[0] += 1
+            n = finished[0]
+        if on_progress:
+            on_progress(n, len(clips))
+
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(one, clips))
+        list(pool.map(tracked, clips))
 
 
 def _insert_clips(
@@ -1931,6 +2091,7 @@ def _insert_clips(
             "pull_quote": c.get("pull_quote") or None,
             "caption_x": c.get("caption_x") or None,
             "caption_hooks": c.get("caption_hooks") or None,
+            "score": _clamp_score(c.get("strength")),
             "caption_notes": c.get("caption_notes") or None,
             "transcript_raw": raw or None,
             # Sentence-level timings make the candidate preview's live
@@ -1948,12 +2109,13 @@ def _insert_clips(
     except Exception as e:
         # Migration 0019 not applied yet: keep the captions, drop the
         # hook/check columns rather than lose the whole analyze.
-        if "caption_hooks" not in repr(e) and "caption_notes" not in repr(e):
+        missing = [k for k in ("caption_hooks", "caption_notes", "score") if k in repr(e)]
+        if not missing:
             raise
-        print(f"[clips] caption_hooks/notes columns missing; inserting without them", flush=True)
+        print(f"[clips] columns missing ({missing}); inserting without them", flush=True)
         for r in rows:
-            r.pop("caption_hooks", None)
-            r.pop("caption_notes", None)
+            for k in missing:
+                r.pop(k, None)
         sb.table("clips").insert(rows).execute()
 
 

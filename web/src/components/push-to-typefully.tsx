@@ -22,9 +22,9 @@ export function PushToTypefullyButton({
         type="button"
         onClick={() => setOpen(true)}
         title="Push caption to Typefully"
-        className="flex items-center gap-1.5 rounded border border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+        className="flex items-center gap-1.5 rounded border border-ce-rule-strong px-3 py-2 text-xs font-medium text-ce-ink hover:border-ce-rule-strong"
       >
-        <span className="flex h-4 w-4 items-center justify-center rounded-sm bg-black text-[9px] font-bold text-indigo-300">
+        <span className="flex h-4 w-4 items-center justify-center rounded-sm bg-black text-[9px] font-bold text-ce-ink">
           T
         </span>
         Push to Typefully
@@ -110,14 +110,14 @@ function PushDialog({
         tabIndex={-1}
         aria-label="Close"
         onClick={() => (busy ? null : onClose())}
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/70 "
       />
       <div
         role="dialog"
         aria-modal="true"
-        className="relative w-full max-w-lg overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl"
+        className="ce-pop relative w-full max-w-lg overflow-hidden rounded-[10px] border border-ce-rule-strong bg-ce-surface "
       >
-        <div className="border-b border-zinc-900 px-5 py-3">
+        <div className="border-b border-ce-rule px-5 py-3">
           <h2 className="text-sm font-semibold text-white">
             Push to Typefully
           </h2>
@@ -125,9 +125,9 @@ function PushDialog({
 
         {result ? (
           <div className="flex flex-col gap-4 p-5 text-sm">
-            <div className="flex items-start gap-3 rounded-md border border-emerald-900/60 bg-emerald-500/10 p-3">
-              <span className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/25">
-                <svg viewBox="0 0 12 12" className="h-3 w-3 text-emerald-300">
+            <div className="flex items-start gap-3 rounded-md border border-ce-rule-strong bg-ce-surface-2 p-3">
+              <span className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-[3px] bg-ce-surface-2">
+                <svg viewBox="0 0 12 12" className="h-3 w-3 text-ce-ink">
                   <path
                     d="M2 6.5l2.5 2.5L10 3"
                     stroke="currentColor"
@@ -139,10 +139,10 @@ function PushDialog({
                 </svg>
               </span>
               <div>
-                <div className="font-semibold text-emerald-200">
+                <div className="font-semibold text-ce-ink">
                   Draft created
                 </div>
-                <div className="mt-0.5 text-xs text-emerald-100/80">
+                <div className="mt-0.5 text-xs text-ce-ink">
                   Open the draft in Typefully to attach the MP4 and schedule.
                 </div>
               </div>
@@ -153,7 +153,7 @@ function PushDialog({
                   href={result.shareUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="rounded-md bg-indigo-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-400"
+                  className="rounded-md bg-ce-ink px-3 py-1.5 text-sm font-medium text-ce-bg hover:bg-ce-ink-hover"
                 >
                   Open in Typefully →
                 </a>
@@ -162,7 +162,7 @@ function PushDialog({
                   href="https://typefully.com/drafts"
                   target="_blank"
                   rel="noreferrer"
-                  className="rounded-md bg-indigo-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-400"
+                  className="rounded-md bg-ce-ink px-3 py-1.5 text-sm font-medium text-ce-bg hover:bg-ce-ink-hover"
                 >
                   Open Typefully →
                 </a>
@@ -170,7 +170,7 @@ function PushDialog({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-zinc-500"
+                className="rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm text-ce-ink hover:border-ce-rule-strong"
               >
                 Done
               </button>
@@ -180,22 +180,22 @@ function PushDialog({
           <>
             <div className="flex flex-col gap-4 p-5 text-sm">
               <div>
-                <label className="block text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+                <label className="block text-[11px] font-medium uppercase tracking-wide text-ce-ink-3">
                   Caption
                 </label>
-                <div className="mt-2 max-h-40 overflow-y-auto rounded-md border border-zinc-800 bg-black px-3 py-2 text-xs text-zinc-300 whitespace-pre-wrap">
+                <div className="mt-2 max-h-40 overflow-y-auto rounded-md border border-ce-rule bg-black px-3 py-2 text-xs text-ce-ink-2 whitespace-pre-wrap">
                   {captionText || (
-                    <span className="italic text-zinc-600">No caption yet.</span>
+                    <span className="italic text-ce-ink-3">No caption yet.</span>
                   )}
                 </div>
-                <p className="mt-1 text-[10px] text-zinc-600">
+                <p className="mt-1 text-[10px] text-ce-ink-3">
                   Sent as-is to Typefully. Edit in the caption editor before
                   pushing if you want changes.
                 </p>
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+                <label className="block text-[11px] font-medium uppercase tracking-wide text-ce-ink-3">
                   Schedule
                 </label>
                 <div className="mt-2 flex flex-wrap gap-1">
@@ -223,28 +223,28 @@ function PushDialog({
                     type="datetime-local"
                     value={customIso}
                     onChange={(e) => setCustomIso(e.target.value)}
-                    className="mt-2 w-full rounded-md border border-zinc-800 bg-black px-3 py-1.5 text-sm text-white focus:border-indigo-400 focus:outline-none"
+                    className="mt-2 w-full rounded-md border border-ce-rule bg-black px-3 py-1.5 text-sm text-white focus:border-ce-ink focus:outline-none"
                   />
                 ) : null}
               </div>
 
               <div className="flex flex-col gap-1.5 text-xs">
-                <label className="flex cursor-pointer items-center gap-2 text-zinc-300">
+                <label className="flex cursor-pointer items-center gap-2 text-ce-ink-2">
                   <input
                     type="checkbox"
                     checked={threadify}
                     onChange={(e) => setThreadify(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-indigo-500"
+                    className="h-3.5 w-3.5 accent-ce-ink"
                   />
                   Threadify (split into a thread when it hits X&rsquo;s
                   character limit)
                 </label>
-                <label className="flex cursor-pointer items-center gap-2 text-zinc-300">
+                <label className="flex cursor-pointer items-center gap-2 text-ce-ink-2">
                   <input
                     type="checkbox"
                     checked={includeShareLink}
                     onChange={(e) => setIncludeShareLink(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-indigo-500"
+                    className="h-3.5 w-3.5 accent-ce-ink"
                   />
                   Append Clip Engine share link so you can preview the clip
                   from the draft
@@ -252,18 +252,18 @@ function PushDialog({
               </div>
 
               {error ? (
-                <div className="rounded border border-red-900/60 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+                <div className="ce-error rounded border border-ce-rule-strong bg-ce-surface-2 px-3 py-2 text-xs text-ce-ink">
                   {error}
                 </div>
               ) : null}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-zinc-900 bg-zinc-950/60 p-3">
+            <div className="flex items-center justify-end gap-2 border-t border-ce-rule bg-ce-surface/60 p-3">
               <button
                 type="button"
                 onClick={onClose}
                 disabled={busy}
-                className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+                className="rounded-md border border-ce-rule-strong px-3 py-1.5 text-sm text-ce-ink hover:border-ce-rule-strong disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -271,7 +271,7 @@ function PushDialog({
                 type="button"
                 onClick={onPush}
                 disabled={busy || !captionText.trim()}
-                className="rounded-md bg-indigo-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+                className="rounded-md bg-ce-ink px-3 py-1.5 text-sm font-medium text-ce-bg hover:bg-ce-ink-hover disabled:opacity-50"
               >
                 {busy ? "Pushing…" : "Push to Typefully"}
               </button>
@@ -298,8 +298,8 @@ function SchedChip({
       onClick={onClick}
       className={`rounded px-2.5 py-1 text-xs font-medium transition ${
         active
-          ? "bg-indigo-500 text-white"
-          : "border border-zinc-800 text-zinc-300 hover:border-zinc-600"
+          ? "bg-ce-ink text-ce-bg"
+          : "border border-ce-rule text-ce-ink-2 hover:border-ce-rule-strong"
       }`}
     >
       {children}

@@ -1,26 +1,310 @@
 @import "tailwindcss";
 
+/* ── Mono design tokens ─────────────────────────────────────────────
+   Black, white and grey only. Every grey is neutral (R = G = B).
+   The only colour on screen comes from the user's footage. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --ce-bg: #0a0a0a;
+  --ce-surface: #121212;
+  --ce-surface-2: #1a1a1a;
+  --ce-surface-3: #222222;
+  --ce-rule: #262626;
+  --ce-rule-strong: #3a3a3a;
+  --ce-ink: #ffffff;
+  --ce-ink-hover: #e5e5e5;
+  --ce-ink-active: #d4d4d4;
+  --ce-ink-2: #a3a3a3;
+  --ce-ink-3: #7a7a7a;
+  --ce-ink-4: #4a4a4a;
+
+  --ce-paper: #fafafa;
+  --ce-paper-ink: #0a0a0a;
+  --ce-paper-ink-2: #5c5c5c;
+  --ce-paper-rule: #e5e5e5;
+
+  --ce-text-display: 40px;
+  --ce-text-h1: 28px;
+  --ce-text-h2: 20px;
+  --ce-text-body: 14px;
+  --ce-text-small: 13px;
+  --ce-text-meta: 11px;
+
+  --ce-bottom-bar-space: 104px;
+
+  --background: var(--ce-bg);
+  --foreground: var(--ce-ink);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+
+  --color-ce-bg: var(--ce-bg);
+  --color-ce-surface: var(--ce-surface);
+  --color-ce-surface-2: var(--ce-surface-2);
+  --color-ce-surface-3: var(--ce-surface-3);
+  --color-ce-rule: var(--ce-rule);
+  --color-ce-rule-strong: var(--ce-rule-strong);
+  --color-ce-ink: var(--ce-ink);
+  --color-ce-ink-hover: var(--ce-ink-hover);
+  --color-ce-ink-active: var(--ce-ink-active);
+  --color-ce-ink-2: var(--ce-ink-2);
+  --color-ce-ink-3: var(--ce-ink-3);
+  --color-ce-ink-4: var(--ce-ink-4);
+  --color-ce-paper: var(--ce-paper);
+  --color-ce-paper-ink: var(--ce-paper-ink);
+  --color-ce-paper-ink-2: var(--ce-paper-ink-2);
+  --color-ce-paper-rule: var(--ce-paper-rule);
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-bricolage);
+
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scrollbar-gutter: stable;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--ce-bg);
+  color: var(--ce-ink);
+  font-family: var(--font-geist-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: var(--ce-text-body);
+  line-height: 22px;
+}
+
+/* Display type: page and episode titles, wordmark, big numbers. */
+h1,
+.ce-display {
+  font-family: var(--font-bricolage), var(--font-geist-sans), sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+/* Mono meta labels. */
+.ce-meta {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: var(--ce-text-meta);
+  line-height: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* Numbers that sit in columns. */
+.font-mono,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* One focus treatment for every interactive element. */
+:focus-visible {
+  outline: 2px solid var(--ce-ink);
+  outline-offset: 2px;
+}
+
+/* Thin neutral scrollbars. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ce-rule-strong) transparent;
+}
+
+/* Failed: a 45° hatch pattern (the only permitted use of that syntax). */
+.ce-hatch {
+  background-image: repeating-linear-gradient(
+    45deg,
+    var(--ce-rule-strong) 0 1px,
+    transparent 1px 6px
+  );
+}
+
+/* Indeterminate progress (render cards). */
+@keyframes slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+/* Rendering glyph and skeleton pulse. */
+@keyframes ce-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes ce-pulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+@keyframes ce-draw {
+  from { stroke-dashoffset: var(--ce-len, 400); }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes ce-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ce-spin { animation: ce-spin 1.2s linear infinite; }
+  .ce-pulse { animation: ce-pulse 1.4s ease-in-out infinite; }
+  .ce-draw { stroke-dasharray: var(--ce-len, 400); animation: ce-draw 320ms cubic-bezier(.2,.8,.2,1) both; }
+  .ce-pop { animation: ce-in 180ms ease-out both; }
+  main, .ce-route { animation: ce-fade 200ms ease-out both; }
+}
+@keyframes ce-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Errors: "!" in a 16px ring, ink text, 1px ink rule on the left. No red. */
+.ce-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-left: 1px solid var(--ce-ink);
+  padding-left: 10px;
+  color: var(--ce-ink);
+}
+.ce-error::before {
+  content: "!";
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* Form fields: surface-2 fill, strong rule, ink border on focus, no glow.
+   In the base layer so any component's own classes still win. */
+@layer base {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  textarea,
+  select {
+    background-color: var(--ce-surface-2);
+    border-color: var(--ce-rule-strong);
+    color: var(--ce-ink);
+  }
+  /* Never ink-3 on surface-2 (contrast): placeholders use ink-2. */
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--ce-ink-2);
+  }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+  textarea:focus,
+  select:focus {
+    border-color: var(--ce-ink);
+    box-shadow: none;
+  }
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="range"] {
+    accent-color: var(--ce-ink);
+  }
+}
+
+/* Clips wall: 2 / 3 / 4 / 5 columns at 390 / 900 / 1200 / 1440. */
+.ce-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 900px) { .ce-wall { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1200px) { .ce-wall { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1440px) { .ce-wall { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+/* Project page review pane: never taller than the viewport. */
+.ce-pane {
+  max-height: calc(100dvh - 24px - var(--ce-bottom-bar-space));
+}
+/* Shorter viewports: shrink the player (and its controls) instead of
+   cropping, so the clip details below always keep ~110px. No effect once
+   the viewport is tall enough for the column width. */
+.ce-monitor {
+  max-width: calc((100dvh - 460px) * 16 / 9);
+  min-width: min(100%, 360px);
+  margin-inline: auto;
+  width: 100%;
+}
+
+/* Shared page container: every route's title starts at the same x. */
+.ce-container {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+  padding-inline: 16px;
+}
+@media (min-width: 640px) {
+  .ce-container { padding-inline: 32px; }
+}
+
+/* ── Registers (DESIGN.md "The range") ─────────────────────────────
+   Route roots declare data-register; components read these variables
+   and never branch on the register in JS. Palette never changes. */
+:root,
+[data-register="quiet"] {
+  --ce-density: 8px;
+  --ce-title-size: 28px;
+  --ce-unchosen-opacity: 0.4;
+  --ce-footage-share: auto;
+}
+[data-register="working"] {
+  --ce-density: 12px;
+  --ce-title-size: 24px;
+  --ce-unchosen-opacity: 1;
+  --ce-footage-share: auto;
+}
+[data-register="loud"] {
+  --ce-density: 16px;
+  --ce-title-size: clamp(40px, 5vw, 72px);
+  --ce-unchosen-opacity: 1;
+  --ce-footage-share: 100%;
+}
+.ce-title {
+  font-size: var(--ce-title-size);
+  line-height: 1.1;
+}
+/* Quiet: only what's chosen is at full strength (titles always are). */
+.ce-unchosen {
+  opacity: var(--ce-unchosen-opacity, 1);
+  transition: opacity 120ms ease-out;
+}
+
+/* ── Loud: a rendered clip, ready ─────────────────────────────────── */
+.ce-loud-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+.ce-loud-player {
+  width: min(100%, 420px, calc(80dvh * var(--ce-ratio, 0.5625)));
+  order: -1; /* mobile: player first */
+}
+.ce-loud-player video,
+.ce-loud-player > div:first-child {
+  width: 100%;
+  height: 100%;
+}
+@media (min-width: 1200px) {
+  .ce-loud-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+    align-items: center;
+    min-height: calc(100dvh - 220px);
+  }
+  .ce-loud-player {
+    order: 0;
+    width: min(100%, calc(min(80dvh, 760px) * var(--ce-ratio, 0.5625)));
+  }
+}
+.ce-mark-static path { animation: none !important; stroke-dasharray: none !important; }
+
+/* Clips wall: a clip that just turned Ready arrives in colour, then the mark draws. */
+@media (prefers-reduced-motion: no-preference) {
+  .ce-arrive video { animation: ce-color 160ms ease-out both; }
+  .ce-arrive .ce-draw { animation-delay: 160ms; }
+}
+@keyframes ce-color {
+  from { filter: grayscale(1); }
+  to { filter: grayscale(0); }
 }

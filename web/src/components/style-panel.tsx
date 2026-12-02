@@ -94,7 +94,7 @@ export function StylePanel({
           value={cs.font}
           onChange={(e) => setCaption({ font: e.target.value as CaptionStyle["font"] })}
           disabled={disabled}
-          className="w-full rounded border border-zinc-800 bg-black px-2.5 py-1.5 text-xs text-white focus:border-indigo-400 focus:outline-none disabled:opacity-50"
+          className="w-full rounded border border-ce-rule-strong bg-ce-surface-2 px-2.5 py-1.5 text-xs text-ce-ink focus:border-ce-ink focus:outline-none disabled:opacity-50"
         >
           {FONT_OPTIONS.map((f) => (
             <option key={f.value} value={f.value}>
@@ -114,14 +114,14 @@ export function StylePanel({
               disabled={disabled}
               className={`rounded px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
                 cs.size_px === p.value
-                  ? "bg-indigo-500 text-white"
-                  : "border border-zinc-800 text-zinc-300 hover:border-zinc-600"
+                  ? "bg-ce-ink text-ce-bg"
+                  : "border border-ce-rule-strong text-ce-ink-2 hover:bg-ce-surface-2 hover:text-ce-ink"
               }`}
             >
               {p.label}
             </button>
           ))}
-          <div className="ml-1 flex items-center gap-1 rounded border border-zinc-800 bg-black pl-2 pr-1">
+          <div className="ml-1 flex items-center gap-1 rounded border border-ce-rule-strong bg-ce-surface-2 pl-2 pr-1">
             <input
               type="number"
               min={40}
@@ -137,7 +137,7 @@ export function StylePanel({
               className="w-12 bg-transparent py-1 text-[11px] text-white focus:outline-none disabled:opacity-50"
               title="Custom pixel size (40–320)"
             />
-            <span className="pr-1 text-[10px] text-zinc-500">px</span>
+            <span className="pr-1 text-[10px] text-ce-ink-2">px</span>
           </div>
         </div>
       </Row>
@@ -197,7 +197,7 @@ function Row({
 }) {
   return (
     <div className="grid grid-cols-[72px_1fr] items-center gap-3">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+      <div className="ce-meta text-ce-ink-2">
         {label}
       </div>
       <div className="min-w-0">{children}</div>
@@ -220,7 +220,7 @@ function ColorGroup({
 }) {
   return (
     <div className="flex items-center gap-1.5">
-      <span className="text-[10px] uppercase tracking-wide text-zinc-600">
+      <span className="ce-meta text-ce-ink-2">
         {label}
       </span>
       {options.map((c) => (
@@ -231,8 +231,8 @@ function ColorGroup({
           disabled={disabled}
           className={`h-5 w-5 rounded-full border transition disabled:opacity-50 ${
             c.toLowerCase() === value.toLowerCase()
-              ? "border-indigo-400 ring-2 ring-indigo-400/40"
-              : "border-zinc-700 hover:border-zinc-400"
+              ? "border-ce-ink outline outline-2 outline-offset-2 outline-ce-ink"
+              : "border-ce-rule-strong hover:border-ce-ink-2"
           }`}
           style={{ backgroundColor: c }}
           title={c}
@@ -243,7 +243,7 @@ function ColorGroup({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
-        className="h-5 w-5 cursor-pointer rounded border border-zinc-700 bg-transparent disabled:opacity-50"
+        className="h-5 w-5 cursor-pointer rounded border border-ce-rule-strong bg-transparent disabled:opacity-50"
         title="Custom color"
       />
     </div>
@@ -272,8 +272,8 @@ function Chips<T extends string>({
           title={o.hint}
           className={`rounded px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
             o.value === value
-              ? "bg-indigo-500 text-white"
-              : "border border-zinc-800 text-zinc-300 hover:border-zinc-600"
+              ? "bg-ce-ink text-ce-bg"
+              : "border border-ce-rule-strong text-ce-ink-2 hover:bg-ce-surface-2 hover:text-ce-ink"
           }`}
         >
           {o.label}

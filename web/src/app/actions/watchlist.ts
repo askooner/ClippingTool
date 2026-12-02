@@ -82,7 +82,7 @@ export async function addWatchedFeed(input: {
     return { ok: false, error: error.message };
   }
 
-  revalidatePath("/watchlist");
+  revalidatePath("/feeds/sources");
   return { ok: true, feed: data as WatchedFeed };
 }
 
@@ -103,7 +103,7 @@ export async function removeWatchedFeed(
     .eq("user_id", user.id);
   if (error) return { ok: false, error: error.message };
 
-  revalidatePath("/watchlist");
+  revalidatePath("/feeds/sources");
   return { ok: true };
 }
 
@@ -125,7 +125,7 @@ export async function setWatchedFeedActive(
     .eq("user_id", user.id);
   if (error) return { ok: false, error: error.message };
 
-  revalidatePath("/watchlist");
+  revalidatePath("/feeds/sources");
   return { ok: true };
 }
 
